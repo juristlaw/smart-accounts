@@ -87,6 +87,12 @@ export async function renderSettings() {
     </div>
 
     <div class="card">
+      <div class="card__head"><div class="card__title">${icon('history')} سجل التدقيق</div></div>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:10px">كل إضافة وتعديل واعتماد وإلغاء في التطبيق مسجَّل بتاريخه وقيمه.</p>
+      <button class="btn btn--ghost btn--block" data-act="audit">${icon('history')} فتح سجل التدقيق</button>
+    </div>
+
+    <div class="card">
       <div class="card__head"><div class="card__title">${icon('gear')} عن التطبيق</div></div>
       <dl class="dl">
         <dt>الإصدار</dt><dd>${esc(APP_VERSION)}</dd>
@@ -153,9 +159,11 @@ export async function renderSettings() {
         });
       };
 
+      const auditBtn = root.querySelector('[data-act=audit]');
+      if (auditBtn) auditBtn.onclick = () => go('/audit');
       root.querySelector('[data-act=export]').onclick = async () => {
         const data = await db.exportData();
-        download(`نسخة-الحسابات-${todayISO()}.json`, JSON.stringify(data, null, 2));
+        download(`smart-accounts-backup-${todayISO()}.json`, JSON.stringify(data, null, 2));
         await db.putOne('meta', { key: 'lastExportAt', value: new Date().toISOString() });
         toast('تم تنزيل النسخة الاحتياطية', 'ok');
       };

@@ -237,6 +237,7 @@ export async function renderSupplier(id) {
     <div class="actions">
       <button class="btn btn--ghost" data-act="purchase">${icon('file')} قيد شراء يدوي</button>
       <button class="btn btn--ghost" data-act="payment">${icon('wallet')} تسجيل دفعة</button>
+      <button class="btn btn--ghost" data-act="statement">${icon('file')} كشف حساب</button>
       <button class="btn btn--ghost" data-act="edit">${icon('edit')} تعديل البيانات</button>
       <button class="btn btn--ghost" data-act="archive">${icon('trash')} أرشفة المورد</button>
     </div>
@@ -271,7 +272,8 @@ export async function renderSupplier(id) {
     mount(root) {
       root.querySelector('[data-act=new-invoice]').onclick = () => go(`/invoice/new?supplier=${id}`);
       root.querySelector('[data-act=purchase]').onclick = () => openTxForm({ supplierId: id, type: 'purchase' });
-      root.querySelector('[data-act=payment]').onclick = () => openTxForm({ supplierId: id, type: 'payment' });
+      root.querySelector('[data-act=payment]').onclick = () => go(`/payment/new?supplier=${id}`);
+      root.querySelector('[data-act=statement]').onclick = () => go(`/statement/${id}`);
       root.querySelector('[data-act=edit]').onclick = () => openSupplierForm({ supplier: s });
       root.querySelector('[data-act=archive]').onclick = async () => {
         const ok = await confirmSheet({

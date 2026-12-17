@@ -298,3 +298,33 @@ dialog.sheet::backdrop{background:rgba(14,27,44,.45)}
 .finding__code{font-size:11px;font-weight:700;color:var(--muted)}
 .finding__msg{font-size:13px;line-height:1.6;color:var(--ink-2)}
 .finding__res{font-size:11px;color:var(--ok);margin-top:4px;font-weight:600}
+
+/* ---------- المرحلة 3: المدفوعات وكشف الحساب ---------- */
+.receipt-box{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.receipt-thumb{max-width:100%;border-radius:12px;border:1px solid var(--line);max-height:220px;object-fit:contain}
+.receipt-full{max-width:100%;border-radius:12px;border:1px solid var(--line)}
+
+.st-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
+.st-title{font-size:17px;font-weight:700}
+.st-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.st-brand{font-size:12px;font-weight:700;color:var(--brand);white-space:nowrap}
+.st-table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff;border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+.st-table th{background:var(--brand-soft);color:var(--brand-dark);font-weight:700;padding:8px 6px;font-size:11.5px;border-bottom:1px solid var(--line)}
+.st-table td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.st-num{text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;direction:ltr}
+.st-desc{text-align:right}
+.st-bal{font-weight:700}
+.st-opening td{background:#f7f9fc}
+.st-total td{font-weight:700;background:var(--brand-soft)}
+.st-empty{text-align:center;color:var(--muted);padding:18px}
+.st-foot{margin-top:12px;font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px}
+
+@media print{
+  body{background:#fff}
+  .topbar,.tabbar,.toasts,.formbar,.no-print,.actions{display:none!important}
+  .view{padding:0!important;max-width:none!important;margin:0!important}
+  .st-table{box-shadow:none;border-radius:0;font-size:10.5px}
+  .st-table th,.st-table td{border:1px solid #888}
+  .st-brand{color:#0b5a54}
+  @page{size:A4;margin:12mm}
+}

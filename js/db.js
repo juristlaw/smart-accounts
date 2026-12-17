@@ -406,7 +406,7 @@ export async function supplierStats(supplierId) {
   const supplier = await getOne('suppliers', supplierId);
   if (!supplier) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
   const txs = await listTransactions({ supplierId });
-  const live = txs.filter((t) => t.status !== 'void');
+  const live = txs.filter((t) => t.status === 'approved');
   const purchases = live.filter((t) => t.type === 'purchase').reduce((a, t) => a + t.amount, 0);
   const payments = live.filter((t) => t.type === 'payment').reduce((a, t) => a + t.amount, 0);
   const adjustments = live.filter((t) => t.type === 'adjustment').reduce((a, t) => a + t.amount, 0);
@@ -424,7 +424,7 @@ export async function suppliersWithStats({ q = '', status = 'active' } = {}) {
   const [suppliers, txs] = await Promise.all([listSuppliers({ q, status }), listTransactions()]);
   const bySupplier = new Map();
   for (const t of txs) {
-    if (t.status === 'void') continue;
+    if (t.status !== 'approved') continue;
     let agg = bySupplier.get(t.supplierId);
     if (!agg) { agg = { purchases: 0, payments: 0, adjustments: 0, count: 0, lastDate: null }; bySupplier.set(t.supplierId, agg); }
     if (t.type === 'purchase') agg.purchases += t.amount;
@@ -473,7 +473,7 @@ export async function dashboard() {
     getAll('suppliers'), getAll('transactions'), getAll('invoices'), getAll('customers'),
   ]);
   const activeSuppliers = suppliers.filter((s) => s.status === 'active');
-  const live = txs.filter((t) => t.status !== 'void');
+  const live = txs.filter((t) => t.status === 'approved');
   const purchases = live.filter((t) => t.type === 'purchase').reduce((a, t) => a + t.amount, 0);
   const payments = live.filter((t) => t.type === 'payment').reduce((a, t) => a + t.amount, 0);
   const adjustments = live.filter((t) => t.type === 'adjustment').reduce((a, t) => a + t.amount, 0);
@@ -561,11 +561,17 @@ export async function auditCount() {
 /* النسخ الاحتياطي والاستيراد                                          */
 /* ------------------------------------------------------------------ */
 
-const BACKUP_STORES = ['meta', 'suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit'];
+const BACKUP_STORES = ['meta', 'suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'attachments', 'audit'];
 
 export async function exportData() {
   const data = {};
-  for (const s of BACKUP_STORES) data[s] = await getAll(s);
+  for (const s of BACKUP_STORES) {
+    const rows = await getAll(s);
+    // صور الإيصالات بتُصدَّر كـ base64 عشان النسخة تفضل كاملة
+    data[s] = s === 'attachments'
+      ? await Promise.all(rows.map(async (r) => ({ ...r, blob: undefined, data: r.blob ? await blobToBase64(r.blob) : null })))
+      : rows;
+  }
   return {
     app: APP_ID,
     schemaVersion: SCHEMA_VERSION,
@@ -575,6 +581,7 @@ export async function exportData() {
       customers: data.customers.length,
       transactions: data.transactions.length,
       invoices: data.invoices.length,
+      attachments: data.attachments.length,
       audit: data.audit.length,
     },
     data,
@@ -594,14 +601,23 @@ export async function importData(obj, { keepAuth = true } = {}) {
   const problem = validateBackup(obj);
   if (problem) throw new AppError('IMPORT_INVALID', problem);
   await maybeSnapshot({ force: true, reason: 'قبل الاستيراد' });
-  const stores = ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit', 'meta'];
+  const stores = ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'attachments', 'audit', 'meta'];
+  const restored = {};
+  for (const s of ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'attachments', 'audit']) {
+    restored[s] = (obj.data[s] || []).map((r) => {
+      if (s === 'attachments' && r && r.data) {
+        const { data, ...rest } = r;
+        return { ...rest, blob: base64ToBlob(data, r.mime) };
+      }
+      return r;
+    });
+  }
   await atomic(stores, 'readwrite', (tx) => {
     for (const s of stores) {
       if (keepAuth || s !== 'meta') tx.objectStore(s).clear();
     }
-    for (const s of ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit']) {
-      const rows = obj.data[s] || [];
-      for (const r of rows) tx.objectStore(s).put(r);
+    for (const s of Object.keys(restored)) {
+      for (const r of restored[s]) tx.objectStore(s).put(r);
     }
     tx.objectStore('audit').add(auditRec('import', 'database', 'all', null,
       { suppliers: (obj.data.suppliers || []).length, transactions: (obj.data.transactions || []).length },
@@ -925,5 +941,145 @@ export async function invoiceStats() {
     green: live.filter((i) => i.auditStatus === 'green').length,
     voided: rows.length - live.length,
     approvedValue: live.filter((i) => i.status === 'approved').reduce((a, i) => a + (i.total || 0), 0),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* المدفوعات والإيصالات (المرحلة 3)                                     */
+/* ------------------------------------------------------------------ */
+
+const PAYMENT_METHODS = ['نقدي', 'تحويل بنكي', 'إنستاباي', 'شيك', 'أخرى'];
+export { PAYMENT_METHODS };
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(b64, mime) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime || 'application/octet-stream' });
+}
+
+/** إنشاء دفعة (مسودة لحد الاعتماد) مع إيصال صورة اختياري */
+export async function createPayment({ supplierId, date, amount, method, ref, notes, receipt }) {
+  const supplier = await getOne('suppliers', supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'اختر المورد');
+  if (!Number.isInteger(amount) || amount <= 0) throw new AppError('PAY_AMOUNT', 'المبلغ لازم يكون أكبر من صفر');
+  const d = String(date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new AppError('PAY_DATE', 'تاريخ الدفع غير صالح');
+  const ts = nowISO();
+  const id = uid();
+  const rec = {
+    id, supplierId, type: 'payment', amount, date: d,
+    method: String(method || '').trim(), ref: String(ref || '').trim(),
+    notes: String(notes || '').trim(),
+    source: 'manual', invoiceId: null, status: 'draft',
+    receiptId: receipt && receipt.blob ? `rc-${id}` : null,
+    createdAt: ts, updatedAt: ts, createdBy: 'المستخدم',
+  };
+  const stores = receipt && receipt.blob ? ['transactions', 'attachments', 'audit'] : ['transactions', 'audit'];
+  await atomic(stores, 'readwrite', (tx) => {
+    tx.objectStore('transactions').add(rec);
+    if (receipt && receipt.blob) {
+      tx.objectStore('attachments').put({
+        id: rec.receiptId, ownerId: id, kind: 'receipt',
+        mime: receipt.mime || receipt.blob.type || 'image/jpeg',
+        name: receipt.name || 'receipt.jpg',
+        size: receipt.blob.size, blob: receipt.blob, createdAt: ts,
+      });
+    }
+    tx.objectStore('audit').add(auditRec('create', 'transaction', id, null,
+      { type: 'payment', amount, status: 'draft' },
+      `تسجيل دفعة (بانتظار الاعتماد) بمبلغ ${fmtMoney(amount)} ج.م — ${supplier.name}`));
+  });
+  return rec;
+}
+
+export async function approvePayment(id) {
+  const cur = await getOne('transactions', id);
+  if (!cur) throw new AppError('TX_NOT_FOUND', 'الدفعة غير موجودة');
+  if (cur.status === 'approved') throw new AppError('TX_APPROVED', 'الدفعة معتمدة بالفعل');
+  if (cur.status === 'void') throw new AppError('TX_VOID', 'الدفعة ملغاة');
+  const next = { ...cur, status: 'approved', approvedAt: nowISO(), updatedAt: nowISO() };
+  const supplier = await getOne('suppliers', cur.supplierId);
+  await atomic(['transactions', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('transactions').put(next);
+    tx.objectStore('audit').add(auditRec('approve', 'transaction', id, { status: cur.status }, { status: 'approved' },
+      `اعتماد دفعة بمبلغ ${fmtMoney(cur.amount)} ج.م — ${supplier ? supplier.name : ''}`));
+  });
+  return next;
+}
+
+export async function listPayments({ supplierId = null, status = 'all', limit = null } = {}) {
+  const rows = (await listTransactions({ supplierId })).filter((t) => t.type === 'payment');
+  const filtered = status === 'all' ? rows : rows.filter((t) => t.status === status);
+  return limit ? filtered.slice(0, limit) : filtered;
+}
+
+export async function getReceipt(txId) {
+  const db = await openDB();
+  const rows = await reqP(db.transaction('attachments', 'readonly').objectStore('attachments').index('ownerId').getAll(txId));
+  return rows && rows.length ? rows[0] : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* كشف حساب المورد (المرحلة 3)                                          */
+/* ------------------------------------------------------------------ */
+
+export async function statement({ supplierId, from, to }) {
+  const supplier = await getOne('suppliers', supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const [txs, invoices] = await Promise.all([
+    listTransactions({ supplierId }),
+    getAll('invoices'),
+  ]);
+  const live = txs.filter((t) => t.status === 'approved');
+  const invs = invoices.filter((i) => i.supplierId === supplierId && i.status === 'approved');
+
+  const entries = [
+    ...invs.map((i) => ({
+      date: i.date, kind: 'invoice', id: i.id, ref: i.number || '',
+      label: 'فاتورة', debit: i.total || 0, credit: 0,
+    })),
+    ...live.filter((t) => t.type === 'payment').map((t) => ({
+      date: t.date, kind: 'payment', id: t.id, ref: t.ref || '',
+      label: `دفعة${t.method ? ' — ' + t.method : ''}`, debit: 0, credit: t.amount,
+    })),
+    ...live.filter((t) => t.type === 'purchase' && t.source !== 'invoice').map((t) => ({
+      date: t.date, kind: 'purchase', id: t.id, ref: t.ref || '',
+      label: 'شراء (قيد يدوي)', debit: t.amount, credit: 0,
+    })),
+    ...live.filter((t) => t.type === 'adjustment').map((t) => ({
+      date: t.date, kind: 'adjustment', id: t.id, ref: '',
+      label: 'تسوية', debit: t.amount > 0 ? t.amount : 0, credit: t.amount < 0 ? -t.amount : 0,
+    })),
+  ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+  const before = entries.filter((e) => e.date < from);
+  const opening = (supplier.openingBalance || 0) + before.reduce((a, e) => a + e.debit - e.credit, 0);
+  const inRange = entries.filter((e) => e.date >= from && e.date <= to);
+  let bal = opening;
+  const rows = inRange.map((e) => {
+    bal += e.debit - e.credit;
+    return { ...e, balance: bal };
+  });
+  return {
+    supplier, from, to, opening, rows,
+    totals: {
+      debit: rows.reduce((a, r) => a + r.debit, 0),
+      credit: rows.reduce((a, r) => a + r.credit, 0),
+    },
+    closing: bal,
+    counts: {
+      invoices: rows.filter((r) => r.kind === 'invoice').length,
+      payments: rows.filter((r) => r.kind === 'payment').length,
+    },
   };
 }

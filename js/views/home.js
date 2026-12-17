@@ -113,6 +113,8 @@ export async function renderHome() {
     <div class="actions" style="margin:0 0 14px">
       <button class="btn btn--primary" data-goto="/invoice/new">${icon('plus')} فاتورة جديدة</button>
       <button class="btn btn--ghost" data-goto="/invoices">${icon('file')} كل الفواتير</button>
+      <button class="btn btn--ghost" data-goto="/payment/new">${icon('wallet')} دفعة جديدة</button>
+      <button class="btn btn--ghost" data-goto="/payments">${icon('money')} المدفوعات</button>
     </div>
     ${emptyHtml}
     ${alertsHtml}
