@@ -43,7 +43,7 @@ export async function renderInvoices() {
         <h3>لا توجد فواتير بعد</h3>
         <p>سجّل فاتورة المورد بالبنود، والنظام هيراجع كل الأرقام قبل الاعتماد.</p>
         <button class="btn btn--primary btn--block" data-act="new" style="margin-bottom:10px">${icon('plus')} فاتورة جديدة</button>
-        <button class="btn btn--ghost btn--block" data-act="capture">${icon('camera')} قراءة فاتورة من صورة</button>
+        <button class="btn btn--ghost btn--block" data-act="capture">${icon('camera')} قراءة فاتورة من صورة (بتبعت لجوجل)</button>
       </div></div>`;
 
   const html = `
@@ -68,8 +68,8 @@ export async function renderInvoices() {
     title: 'الفواتير',
     sub: `${count(stats.total)} فاتورة · ${count(stats.drafts)} محتاجة اعتماد`,
     actions: [
-      { id: 'capture', icon: 'camera', label: 'قراءة فاتورة من صورة' },
-      { id: 'new', icon: 'plus', label: 'فاتورة جديدة' },
+      { id: 'new', icon: 'plus', label: 'فاتورة جديدة (يدوي)' },
+      { id: 'capture', icon: 'camera', label: 'قراءة فاتورة من صورة (بجوجل)' },
     ],
     async onAction(id) {
       if (id === 'new') go('/invoice/new');

@@ -73,9 +73,11 @@ export async function openCaptureSheet() {
 
     if (!picked) {
       body.innerHTML = `
-        <p style="font-size:13px;color:var(--muted);line-height:1.7;margin-bottom:12px">صوّر الفاتورة كاملة وهي مفرودة، أو اختار صورة/ملف PDF من الجهاز. الصورة بتتبعت لجوجل (بمفتاحك) والبيانات بترجع لشاشة المراجعة — مش بتتسجل على طول.</p>
-        <div class="actions" style="grid-template-columns:1fr;margin:0">
-          <button class="btn btn--primary" data-act="camera">${icon('camera')} تصوير الفاتورة</button>
+        <div class="alert alert--danger">${icon('alert')}<div><strong>قبل ما ترفع أي صورة اقرأ ده:</strong> الصورة بتتبعت لخدمة جوجل على الإنترنت — <strong>القراءة مش بتحصل على الموبايل</strong>. في الطبقة المجانية، جوجل ممكن تستخدم البيانات لتحسين خدماتها وممكن تراجعها بشريًا. الأفضل متبعتش فواتير فيها بيانات حساسة (أرقام حسابات، أسعار سرية، بيانات عملاء).</div></div>
+        <p style="font-size:13px;color:var(--ink-2);line-height:1.7;margin-bottom:10px">الأسهل والأضمن إنك تسجّل الفاتورة يدوي — مفيش أي حاجة بتطلع من جهازك.</p>
+        <button class="btn btn--primary btn--block" data-act="manual">${icon('edit')} إدخال يدوي (الأسهل)</button>
+        <div class="actions" style="grid-template-columns:1fr;margin:10px 0 0">
+          <button class="btn btn--ghost" data-act="camera">${icon('camera')} تصوير الفاتورة وقراءتها بجوجل</button>
           <button class="btn btn--ghost" data-act="file">${icon('file')} صورة أو PDF من الجهاز</button>
         </div>
         <input type="file" accept="image/*" capture="environment" id="cap-cam" hidden>
@@ -83,6 +85,7 @@ export async function openCaptureSheet() {
         ${errText ? `<div class="alert alert--danger" style="margin-top:12px">${icon('alert')}<div>${esc(errText)}</div></div>` : ''}`;
       const cam = body.querySelector('#cap-cam');
       const file = body.querySelector('#cap-file');
+      body.querySelector('[data-act=manual]').onclick = () => { dlg.close(); go('/invoice/new'); };
       body.querySelector('[data-act=camera]').onclick = () => cam.click();
       body.querySelector('[data-act=file]').onclick = () => file.click();
       const onPick = async (input) => {
@@ -117,11 +120,11 @@ export async function openCaptureSheet() {
           : `<img src="${picked.preview}" alt="الفاتورة" class="receipt-full" style="max-height:260px;object-fit:contain;margin-bottom:10px">`}
         ${busy ? `<div class="alert alert--info">${icon('clock')}<div>بقرأ الفاتورة… ممكن تاخد ثواني.</div></div>` : ''}
         ${errText ? `<div class="alert alert--danger">${icon('alert')}<div>${esc(errText)}</div></div>` : ''}
-        <p class="field__hint">القراءة بمفتاحك على جهازك؛ الصورة بس اللي بتتبعت لجوجل.</p>`;
+        <p class="field__hint">القراءة بتحصل على سيرفرات جوجل. <strong>لسه مبعتناش حاجة</strong> — الصورة مش هتتبعت غير لما تدوس «ابعت واقرأ».</p>`;
       foot.innerHTML = busy
         ? '<button class="btn btn--ghost" disabled>لحظة…</button>'
         : `<button class="btn btn--ghost" data-act="reset">تغيير الصورة</button>
-           <button class="btn btn--primary" data-act="read">${icon('spark')} اقرأ الفاتورة</button>`;
+           <button class="btn btn--primary" data-act="read">${icon('spark')} ابعت واقرأ</button>`;
       if (!busy) {
         foot.querySelector('[data-act=reset]').onclick = () => { picked = null; extracted = null; errText = ''; paint(); };
         foot.querySelector('[data-act=read]').onclick = async () => {
