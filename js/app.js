@@ -7,14 +7,15 @@ import { renderHome } from './views/home.js';
 import { renderSuppliers, renderSupplier, openSupplierForm } from './views/suppliers.js';
 import { renderCustomers, renderCustomer } from './views/customers.js';
 import { renderAudit } from './views/audit.js';
+import { renderInvoices, renderInvoiceForm, renderInvoiceReview, renderInvoiceDetail } from './views/invoices.js';
 import { renderSettings } from './views/settings.js';
 
 const TABS = [
   { path: '/', label: 'الرئيسية', icon: 'home', match: [''] },
+  { path: '/invoices', label: 'الفواتير', icon: 'file', match: ['invoices', 'invoice'] },
   { path: '/suppliers', label: 'الموردون', icon: 'truck', match: ['suppliers', 'supplier'] },
   { path: '/customers', label: 'العملاء', icon: 'users', match: ['customers', 'customer'] },
   { path: '/audit', label: 'السجل', icon: 'history', match: ['audit'] },
-  { path: '/settings', label: 'الإعدادات', icon: 'gear', match: ['settings'] },
 ];
 
 const topbar = document.getElementById('topbar');
@@ -163,6 +164,7 @@ function tabbarHTML(seg0) {
 function topbarHTML(page) {
   const kicker = appState.settings.businessName || 'الحسابات الذكية';
   const actions = (page.actions || []).map((a) => `<button class="iconbtn" data-top="${esc(a.id)}" aria-label="${esc(a.label)}" title="${esc(a.label)}">${icon(a.icon)}</button>`).join('');
+  const gear = `<button class="iconbtn" data-top="__settings" aria-label="الإعدادات" title="الإعدادات">${icon('gear')}</button>`;
   const back = page.back ? `<button class="iconbtn" data-back="${esc(page.back)}" aria-label="رجوع">${icon('back')}</button>` : '';
   return `<div class="topbar__row">
     ${back}
@@ -172,6 +174,7 @@ function topbarHTML(page) {
       ${page.sub ? `<div class="topbar__sub">${esc(page.sub)}</div>` : ''}
     </div>
     ${actions}
+    ${gear}
   </div>`;
 }
 
@@ -196,6 +199,11 @@ async function render() {
   try {
     if (!seg0) page = await renderHome();
     else if (seg0 === 'supplier' && parts[1]) page = await renderSupplier(parts[1]);
+    else if (seg0 === 'invoice' && parts[1] === 'new') page = await renderInvoiceForm({ presetSupplier: query.get('supplier') || undefined });
+    else if (seg0 === 'invoice' && parts[1] && parts[2] === 'review') page = await renderInvoiceReview(parts[1]);
+    else if (seg0 === 'invoice' && parts[1] && parts[2] === 'edit') page = await renderInvoiceForm({ id: parts[1] });
+    else if (seg0 === 'invoice' && parts[1]) page = await renderInvoiceDetail(parts[1]);
+    else if (seg0 === 'invoices') page = await renderInvoices();
     else if (seg0 === 'suppliers' && parts[1]) page = await renderSupplier(parts[1]);
     else if (seg0 === 'suppliers') page = await renderSuppliers();
     else if (seg0 === 'customer' && parts[1]) page = await renderCustomer(parts[1]);
@@ -219,6 +227,7 @@ async function render() {
 
   topbar.innerHTML = topbarHTML(page);
   topbar.hidden = false;
+  view.className = 'view' + (page.withBar ? ' view--with-bar' : '');
   view.innerHTML = page.html;
   tabbar.innerHTML = tabbarHTML(seg0);
   tabbar.hidden = false;
@@ -226,13 +235,18 @@ async function render() {
   const backBtn = topbar.querySelector('[data-back]');
   if (backBtn) backBtn.onclick = () => go(backBtn.getAttribute('data-back'));
   topbar.querySelectorAll('[data-top]').forEach((b) => {
-    b.onclick = () => { if (page.onAction) page.onAction(b.getAttribute('data-top')); };
+    b.onclick = () => {
+      const id = b.getAttribute('data-top');
+      if (id === '__settings') { go('/settings'); return; }
+      if (page.onAction) page.onAction(id);
+    };
   });
   tabbar.querySelectorAll('[data-path]').forEach((b) => {
     b.onclick = () => go(b.getAttribute('data-path'));
   });
 
   if (page.mount) page.mount(view);
+  syncTabbarHeight();
 
   if (seg0 === 'suppliers' && query.get('new') === '1') {
     history.replaceState(null, '', '#/suppliers');
@@ -245,6 +259,14 @@ async function render() {
 
 bindRerender(render);
 window.addEventListener('hashchange', render);
+window.addEventListener('resize', () => syncTabbarHeight());
+
+/** ارتفاع شريط التنقل يُمرَّر للـCSS عشان الأشرطة الثابتة تقف فوقه بالظبط */
+function syncTabbarHeight() {
+  const tb = document.getElementById('tabbar');
+  const h = tb && !tb.hidden ? Math.round(tb.getBoundingClientRect().height) : 0;
+  document.documentElement.style.setProperty('--tabbar-h', `${h}px`);
+}
 
 async function boot() {
   try {

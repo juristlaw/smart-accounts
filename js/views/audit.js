@@ -6,13 +6,15 @@ import { refresh } from '../nav.js';
 
 const ACTION_LABEL = {
   create: 'إضافة', update: 'تعديل', archive: 'أرشفة', restore: 'إرجاع',
-  void: 'إلغاء عملية', import: 'استيراد نسخة', export: 'تصدير نسخة', login: 'دخول',
+  void: 'إلغاء', import: 'استيراد نسخة', export: 'تصدير نسخة', login: 'دخول',
+  save: 'حفظ فاتورة', approve: 'اعتماد فاتورة', resolve: 'قبول اختلاف',
 };
 const ACTION_CHIP = {
   create: 'chip--ok', update: 'chip--brand', archive: 'chip--muted', restore: 'chip--brand',
   void: 'chip--danger', import: 'chip--warn', export: 'chip--warn', login: 'chip--muted',
+  save: 'chip--brand', approve: 'chip--ok', resolve: 'chip--warn',
 };
-const ENTITY_LABEL = { supplier: 'مورد', customer: 'عميل', transaction: 'عملية مالية', database: 'قاعدة البيانات', auth: 'الحساب' };
+const ENTITY_LABEL = { supplier: 'مورد', customer: 'عميل', transaction: 'عملية مالية', invoice: 'فاتورة', database: 'قاعدة البيانات', auth: 'الحساب' };
 
 function diffHtml(rec) {
   if (!rec.before && !rec.after) return '<p style="font-size:13px;color:var(--muted)">لا توجد تفاصيل محفوظة.</p>';
@@ -39,6 +41,7 @@ export async function renderAudit() {
       <div class="seg" id="audit-seg">
         <button data-f="all" class="${filter === 'all' ? 'is-active' : ''}">الكل</button>
         <button data-f="supplier" class="${filter === 'supplier' ? 'is-active' : ''}">موردون</button>
+        <button data-f="invoice" class="${filter === 'invoice' ? 'is-active' : ''}">فواتير</button>
         <button data-f="transaction" class="${filter === 'transaction' ? 'is-active' : ''}">عمليات</button>
         <button data-f="customer" class="${filter === 'customer' ? 'is-active' : ''}">عملاء</button>
         <button data-f="database" class="${filter === 'database' ? 'is-active' : ''}">نسخ</button>

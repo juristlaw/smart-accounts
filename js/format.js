@@ -58,6 +58,42 @@ export function parseAmount(input) {
   return Math.round(v * 100);
 }
 
+/** كمية كألف (thousandths) -> نص بدون أصفار زائدة */
+export function qtyText(thousandths) {
+  const v = Number(thousandths || 0) / 1000;
+  return Number.isInteger(v) ? String(v) : String(v).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+/** مدخل كمية -> جزء من ألف (عدد صحيح)، أو NaN */
+export function parseQty(input) {
+  if (input == null) return NaN;
+  let s = latinDigits(String(input)).trim();
+  if (!s) return NaN;
+  s = s.replace(/[\u066c\u060c\s\u00a0]/g, '').replace(/\u066b/g, '.').replace(/,/g, '.');
+  if (!/^-?\d*(\.\d{0,3})?$/.test(s)) return NaN;
+  const v = Number(s);
+  if (!isFinite(v)) return NaN;
+  return Math.round(v * 1000);
+}
+
+/** نسبة مئوية كنقاط أساس -> نص */
+export function pctText(bp) {
+  const v = Number(bp || 0) / 100;
+  return Number.isInteger(v) ? String(v) : String(v).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+/** مدخل نسبة -> نقاط أساس */
+export function parsePct(input) {
+  if (input == null) return NaN;
+  let s = latinDigits(String(input)).trim();
+  if (!s) return NaN;
+  s = s.replace(/[\u066c\u060c\s\u00a0]/g, '').replace(/\u066b/g, '.').replace(/,/g, '.').replace(/%/g, '');
+  if (!/^-?\d*(\.\d{0,2})?$/.test(s)) return NaN;
+  const v = Number(s);
+  if (!isFinite(v)) return NaN;
+  return Math.round(v * 100);
+}
+
 /** تاريخ اليوم بصيغة YYYY-MM-DD بالتوقيت المحلي */
 export function todayISO() {
   const d = new Date();

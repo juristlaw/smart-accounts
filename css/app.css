@@ -266,3 +266,35 @@ dialog.sheet::backdrop{background:rgba(14,27,44,.45)}
   .stat--wide{grid-column:auto}
   dialog.sheet{max-width:520px;margin:0 auto;border-radius:22px;bottom:12px}
 }
+
+/* ---------- المرحلة 2: الفواتير والتدقيق ---------- */
+.view--with-bar{padding-bottom:calc(var(--tabbar-h, 62px) + 118px + env(safe-area-inset-bottom))}
+.item-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:12px}
+.item-card__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.item-card__no{font-size:13px;font-weight:700;color:var(--brand-dark);background:var(--brand-soft);padding:3px 10px;border-radius:999px}
+
+.formbar{
+  position:fixed;inset-inline:0;bottom:calc(var(--tabbar-h, 62px) + env(safe-area-inset-bottom));z-index:26;
+  display:flex;align-items:center;gap:10px;padding:10px 14px;
+  background:#fff;border-top:1px solid var(--line);box-shadow:0 -8px 22px rgba(14,27,44,.10);
+}
+.formbar__total{flex:1;min-width:0}
+.formbar__total > span{display:block;font-size:11px;color:var(--muted);font-weight:600}
+.formbar__total strong{display:block;font-size:17px;font-variant-numeric:tabular-nums;margin-top:1px}
+.formbar .btn{flex:0 0 auto;white-space:nowrap}
+
+.audit-hero{display:flex;gap:12px;align-items:center;border-radius:var(--radius);padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
+.audit-hero__icon{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;flex:0 0 auto;background:rgba(255,255,255,.65)}
+.audit-hero__icon svg{width:24px;height:24px}
+.audit-hero__title{font-size:16px;font-weight:700}
+.audit-hero__sub{font-size:12px;margin-top:2px;opacity:.85}
+.audit-hero--green{background:var(--ok-soft);color:#14532d}
+.audit-hero--yellow{background:var(--warn-soft);color:#7c4606}
+.audit-hero--red{background:var(--danger-soft);color:#8f1d1d}
+.audit-hero--void{background:#eef2f6;color:var(--muted)}
+
+.finding{padding:10px 12px;margin-bottom:10px;background:#fbfcfe;border-radius:10px}
+.finding__head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.finding__code{font-size:11px;font-weight:700;color:var(--muted)}
+.finding__msg{font-size:13px;line-height:1.6;color:var(--ink-2)}
+.finding__res{font-size:11px;color:var(--ok);margin-top:4px;font-weight:600}

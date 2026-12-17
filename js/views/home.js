@@ -102,13 +102,17 @@ export async function renderHome() {
       <div class="stat">
         <div class="stat__label">${icon('file')} عدد الفواتير</div>
         <div class="stat__value">${count(c.invoices)}</div>
-        <div class="stat__meta">تُسجَّل في مرحلة الفواتير</div>
+        <div class="stat__meta">${count(c.approvedInvoices)} معتمدة · ${count(c.needsReview)} مسودة</div>
       </div>
       <div class="stat stat--wide">
-        <div class="stat__label">${icon('shield')} فواتير تحتاج مراجعة</div>
+        <div class="stat__label">${icon('shield')} فواتير محتاجة اعتماد</div>
         <div class="stat__value">${count(c.needsReview)}</div>
-        <div class="stat__meta">تظهر هنا بعد تفعيل محرك التدقيق الحسابي (المرحلة ٦)</div>
+        <div class="stat__meta">${c.redInvoices ? `${count(c.redInvoices)} فاتورة فيها خطأ حسابي` : 'محرك التدقيق الحسابي شغّال على كل فاتورة'}</div>
       </div>
+    </div>
+    <div class="actions" style="margin:0 0 14px">
+      <button class="btn btn--primary" data-goto="/invoice/new">${icon('plus')} فاتورة جديدة</button>
+      <button class="btn btn--ghost" data-goto="/invoices">${icon('file')} كل الفواتير</button>
     </div>
     ${emptyHtml}
     ${alertsHtml}

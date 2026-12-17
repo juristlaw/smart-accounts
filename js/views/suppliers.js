@@ -172,7 +172,10 @@ export async function renderSupplier(id) {
     };
   }
   const s = stats.supplier;
-  const txs = await db.listTransactions({ supplierId: id });
+  const [txs, invoices] = await Promise.all([
+    db.listTransactions({ supplierId: id }),
+    db.listInvoices({ supplierId: id, limit: 50 }),
+  ]);
   const debtClass = stats.debt > 0 ? '' : stats.debt < 0 ? 'is-credit' : 'is-clear';
   const debtLabel = stats.debt > 0 ? 'المديونية الحالية' : stats.debt < 0 ? 'رصيد لنا عنده' : 'الحساب مسدَّد';
 
@@ -228,12 +231,32 @@ export async function renderSupplier(id) {
       ${s.notes ? `<p style="margin-top:12px;font-size:13px;color:var(--ink-2)">${esc(s.notes)}</p>` : ''}
     </div>
 
+    <div class="actions" style="grid-template-columns:1fr">
+      <button class="btn btn--primary" data-act="new-invoice">${icon('plus')} فاتورة جديدة للمورد</button>
+    </div>
     <div class="actions">
-      <button class="btn btn--primary" data-act="purchase">${icon('file')} تسجيل شراء</button>
+      <button class="btn btn--ghost" data-act="purchase">${icon('file')} قيد شراء يدوي</button>
       <button class="btn btn--ghost" data-act="payment">${icon('wallet')} تسجيل دفعة</button>
       <button class="btn btn--ghost" data-act="edit">${icon('edit')} تعديل البيانات</button>
       <button class="btn btn--ghost" data-act="archive">${icon('trash')} أرشفة المورد</button>
     </div>
+
+    ${invoices.length ? `<div class="section-title"><h2>فواتير المورد</h2><span class="chip chip--muted">${count(invoices.length)}</span></div>
+    <div class="rows" style="margin-bottom:14px">
+      ${invoices.map((i) => `
+        <button class="row" data-goto="/invoice/${i.id}">
+          <div class="avatar">${icon('file')}</div>
+          <div class="row__main">
+            <div class="row__title">فاتورة ${esc(i.number || 'بدون رقم')}</div>
+            <div class="row__meta">
+              <span>${esc(fmtDate(i.date))}</span>
+              <span class="chip ${i.auditStatus === 'green' ? 'chip--ok' : i.auditStatus === 'yellow' ? 'chip--warn' : 'chip--danger'}">${i.auditStatus === 'green' ? 'سليمة' : i.auditStatus === 'yellow' ? 'مراجعة' : 'خطأ'}</span>
+              <span class="chip chip--muted">${i.status === 'approved' ? 'معتمدة' : i.status === 'void' ? 'ملغاة' : 'مسودة'}</span>
+            </div>
+          </div>
+          <div class="row__value">${moneyHTML(i.total)}</div>
+        </button>`).join('')}
+    </div>` : ''}
 
     <div class="section-title"><h2>سجل المعاملات</h2><span class="chip chip--muted">${count(txs.length)} حركة</span></div>
     <div class="card" style="padding:0;overflow:hidden">${ledger}</div>
@@ -246,6 +269,7 @@ export async function renderSupplier(id) {
     back: '/suppliers',
     html,
     mount(root) {
+      root.querySelector('[data-act=new-invoice]').onclick = () => go(`/invoice/new?supplier=${id}`);
       root.querySelector('[data-act=purchase]').onclick = () => openTxForm({ supplierId: id, type: 'purchase' });
       root.querySelector('[data-act=payment]').onclick = () => openTxForm({ supplierId: id, type: 'payment' });
       root.querySelector('[data-act=edit]').onclick = () => openSupplierForm({ supplier: s });

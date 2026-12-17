@@ -450,7 +450,7 @@ export async function customerTotals() {
   const byCustomer = new Map();
   for (const inv of invoices) {
     if (!inv.customerId) continue;
-    if (inv.status === 'void') continue;
+    if (inv.status !== 'approved') continue;
     let agg = byCustomer.get(inv.customerId);
     if (!agg) { agg = { total: 0, count: 0, suppliers: new Set(), lastDate: null }; byCustomer.set(inv.customerId, agg); }
     agg.total += inv.total || 0;
@@ -530,7 +530,10 @@ export async function dashboard() {
       archivedSuppliers: suppliers.length - activeSuppliers.length,
       customers: customers.filter((c) => c.status === 'active').length,
       invoices: invoices.filter((i) => i.status !== 'void').length,
-      needsReview: invoices.filter((i) => i.auditStatus === 'yellow' || i.auditStatus === 'red').length,
+      needsReview: invoices.filter((i) => i.status === 'draft').length,
+      approvedInvoices: invoices.filter((i) => i.status === 'approved').length,
+      invoiceValue: invoices.filter((i) => i.status === 'approved').reduce((a, i) => a + (i.total || 0), 0),
+      redInvoices: invoices.filter((i) => i.status !== 'void' && i.auditStatus === 'red').length,
       debtors,
       transactions: live.length,
     },
@@ -647,4 +650,280 @@ export async function clearAllData() {
   const tx = db.transaction(stores, 'readwrite');
   for (const s of stores) tx.objectStore(s).clear();
   await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
+
+/* ------------------------------------------------------------------ */
+/* الفواتير (المرحلة 2)                                                */
+/* ------------------------------------------------------------------ */
+
+import { auditInvoice, computeTotals, nameKey, normalizeInvoiceNumber } from './audit-engine.js';
+
+/** سياق التدقيق لمورد: فواتيره السابقة + تاريخ أسعار الأصناف */
+export async function invoiceContext(supplierId, { excludeInvoiceId = null } = {}) {
+  const [invoices, items] = await Promise.all([getAll('invoices'), getAll('invoiceItems')]);
+  const live = invoices.filter((i) => i.status !== 'void');
+  const supplierInvoices = live
+    .filter((i) => i.supplierId === supplierId)
+    .map((i) => ({ id: i.id, number: i.number, date: i.date, total: i.total, itemCount: (i.items || []).length }));
+
+  const liveIds = new Set(live.map((i) => i.id));
+  const priceHistory = new Map();
+  const rows = items
+    .filter((it) => it.supplierId === supplierId && liveIds.has(it.invoiceId) && it.invoiceId !== excludeInvoiceId)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  for (const it of rows) {
+    const k = nameKey(it.name);
+    if (!k || !Number.isInteger(it.unitPrice)) continue;
+    const cur = priceHistory.get(k);
+    if (!cur) {
+      priceHistory.set(k, { lastPrice: it.unitPrice, lastDate: it.date, count: 1, min: it.unitPrice, max: it.unitPrice, lastQty: it.qty });
+    } else {
+      cur.count += 1;
+      cur.min = Math.min(cur.min, it.unitPrice);
+      cur.max = Math.max(cur.max, it.unitPrice);
+    }
+  }
+  const seen = new Set();
+  const suggestions = [];
+  for (const it of rows) {
+    const k = nameKey(it.name);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    suggestions.push({ name: it.name, lastPrice: it.unitPrice, lastDate: it.date });
+  }
+  return { supplierInvoices, priceHistory, invoices: live, suggestions };
+}
+
+/** يشغّل محرك التدقيق على فاتورة مع قراراتها المحفوظة */
+export async function auditInvoiceById(invoice) {
+  const ctx = await invoiceContext(invoice.supplierId, { excludeInvoiceId: invoice.id });
+  return auditInvoice(invoice, ctx, invoice.resolutions || []);
+}
+
+function cleanItems(rawItems) {
+  return (rawItems || []).map((it, i) => {
+    const name = String(it.name || '').trim();
+    const qty = Number.isInteger(it.qty) ? it.qty : 0;
+    const unitPrice = Number.isInteger(it.unitPrice) ? it.unitPrice : 0;
+    const totalEntered = Boolean(it.totalEntered) && Number.isInteger(it.total);
+    return {
+      id: it.id || uid(),
+      lineNo: i + 1,
+      name,
+      qty,
+      unitPrice,
+      totalEntered,
+      total: totalEntered ? it.total : Math.round((qty * unitPrice) / 1000),
+    };
+  });
+}
+
+function invoicePayload(input) {
+  const items = cleanItems(input.items);
+  const inv = {
+    supplierId: input.supplierId,
+    customerId: input.customerId || null,
+    number: String(input.number || '').trim(),
+    date: String(input.date || '').slice(0, 10),
+    items,
+    discountType: input.discountType === 'percent' ? 'percent' : 'amount',
+    discountValue: Number.isInteger(input.discountValue) ? input.discountValue : 0,
+    taxType: ['none', 'percent', 'amount'].includes(input.taxType) ? input.taxType : 'none',
+    taxValue: Number.isInteger(input.taxValue) ? input.taxValue : 0,
+    printedTotal: Number.isInteger(input.printedTotal) ? input.printedTotal : null,
+    notes: String(input.notes || '').trim(),
+  };
+  const totals = computeTotals(inv);
+  inv.itemsTotal = totals.itemsTotal;
+  inv.discountAmount = totals.discountAmount;
+  inv.taxAmount = totals.taxAmount;
+  inv.total = totals.total;
+  return inv;
+}
+
+function itemRows(invoice) {
+  return (invoice.items || []).map((it) => ({
+    id: it.id,
+    invoiceId: invoice.id,
+    supplierId: invoice.supplierId,
+    customerId: invoice.customerId || null,
+    name: it.name,
+    nameKey: nameKey(it.name),
+    qty: it.qty,
+    unitPrice: it.unitPrice,
+    total: it.total,
+    date: invoice.date,
+    invoiceStatus: invoice.status,
+    createdAt: invoice.createdAt,
+  }));
+}
+
+async function writeInvoiceAtomic(invoice, { replaceItems = false, note = '' } = {}) {
+  return atomic(['invoices', 'invoiceItems', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('invoices').put(invoice);
+    if (replaceItems) {
+      const idx = tx.objectStore('invoiceItems').index('invoiceId');
+      const req = idx.openCursor(IDBKeyRange.only(invoice.id));
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (cur) { cur.delete(); cur.continue(); }
+      };
+    }
+    for (const row of itemRows(invoice)) tx.objectStore('invoiceItems').put(row);
+    tx.objectStore('audit').add(auditRec('save', 'invoice', invoice.id, null,
+      { number: invoice.number, total: invoice.total, status: invoice.status, auditStatus: invoice.auditStatus },
+      note || `حفظ فاتورة ${invoice.number || ''}`.trim()));
+  });
+}
+
+export async function createInvoice(input) {
+  const supplier = await getOne('suppliers', input.supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'اختر المورد أولًا');
+  const date = String(input.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('INV_DATE_BAD', 'تاريخ الفاتورة غير صالح');
+  const payload = invoicePayload({ ...input, date });
+  if (!payload.items.length) throw new AppError('INV_ITEMS_EMPTY', 'أضف بندًا واحدًا على الأقل');
+  if (payload.items.some((it) => !it.name)) throw new AppError('INV_ITEM_NAME', 'اسم الصنف مطلوب في كل بند');
+
+  const ts = nowISO();
+  const invoice = { id: uid(), ...payload, status: 'draft', resolutions: [], createdAt: ts, updatedAt: ts };
+  const audit = await auditInvoiceById(invoice);
+  invoice.auditStatus = audit.status;
+  invoice.auditCounts = audit.counts;
+  await writeInvoiceAtomic(invoice, { replaceItems: true, note: `إنشاء فاتورة ${invoice.number || 'بدون رقم'} — ${supplier.name}` });
+  return invoice;
+}
+
+export async function updateInvoice(id, input) {
+  const cur = await getOne('invoices', id);
+  if (!cur) throw new AppError('INV_NOT_FOUND', 'الفاتورة غير موجودة');
+  if (cur.status === 'approved') throw new AppError('INV_APPROVED', 'الفاتورة معتمدة — لا يمكن تعديلها. الغِها وسجّل واحدة جديدة (الإلغاء محفوظ في السجل).');
+  if (cur.status === 'void') throw new AppError('INV_VOID', 'الفاتورة ملغاة');
+  const date = String(input.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('INV_DATE_BAD', 'تاريخ الفاتورة غير صالح');
+  const payload = invoicePayload({ ...input, date });
+  if (!payload.items.length) throw new AppError('INV_ITEMS_EMPTY', 'أضف بندًا واحدًا على الأقل');
+  if (payload.items.some((it) => !it.name)) throw new AppError('INV_ITEM_NAME', 'اسم الصنف مطلوب في كل بند');
+  const next = { ...cur, ...payload, updatedAt: nowISO() };
+  const audit = await auditInvoiceById(next);
+  next.auditStatus = audit.status;
+  next.auditCounts = audit.counts;
+  await writeInvoiceAtomic(next, { replaceItems: true, note: `تعديل فاتورة ${next.number || ''}`.trim() });
+  return next;
+}
+
+/** قبول اختلاف مع تسجيل السبب (موافقة المستخدم) */
+export async function resolveFinding(id, key, reason) {
+  const cur = await getOne('invoices', id);
+  if (!cur) throw new AppError('INV_NOT_FOUND', 'الفاتورة غير موجودة');
+  if (cur.status === 'approved') throw new AppError('INV_APPROVED', 'الفاتورة معتمدة');
+  const why = String(reason || '').trim();
+  if (why.length < 3) throw new AppError('RESOLVE_REASON', 'اكتب سبب قبول الاختلاف (3 أحرف على الأقل)');
+  const resolutions = (cur.resolutions || []).filter((r) => r.key !== key);
+  resolutions.push({ key, reason: why, at: nowISO() });
+  const next = { ...cur, resolutions, updatedAt: nowISO() };
+  const audit = await auditInvoiceById(next);
+  next.auditStatus = audit.status;
+  next.auditCounts = audit.counts;
+  await atomic(['invoices', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('invoices').put(next);
+    tx.objectStore('audit').add(auditRec('resolve', 'invoice', id, null, { key, reason: why }, `قبول اختلاف في فاتورة ${cur.number || ''}: ${why}`));
+  });
+  return next;
+}
+
+export async function approveInvoice(id, actor = 'المستخدم') {
+  const cur = await getOne('invoices', id);
+  if (!cur) throw new AppError('INV_NOT_FOUND', 'الفاتورة غير موجودة');
+  if (cur.status === 'approved') throw new AppError('INV_APPROVED', 'الفاتورة معتمدة بالفعل');
+  if (cur.status === 'void') throw new AppError('INV_VOID', 'الفاتورة ملغاة');
+  const audit = await auditInvoiceById(cur);
+  if (!audit.canApprove) {
+    const err = new AppError('INV_AUDIT_BLOCK', `لا يمكن اعتماد الفاتورة: فيها ${audit.counts.red} خطأ حسابي لم يُحسم`);
+    err.findings = audit.findings.filter((f) => f.blocking);
+    throw err;
+  }
+  const supplier = await getOne('suppliers', cur.supplierId);
+  const ts = nowISO();
+  const txId = uid();
+  // المبلغ المُسجَّل = الإجمالي المكتوب على الفاتورة الورقية إن وُجد، وإلا المحسوب.
+  // (لو فيه فرق بينهم، المستخدم لازم يكون قبله صراحةً قبل الاعتماد)
+  const recordAmount = Number.isInteger(cur.printedTotal) ? cur.printedTotal : audit.totals.total;
+  const transaction = {
+    id: txId, supplierId: cur.supplierId, type: 'purchase', amount: recordAmount,
+    date: cur.date, method: '', ref: cur.number || '',
+    notes: `فاتورة${cur.number ? ' رقم ' + cur.number : ''}`,
+    source: 'invoice', invoiceId: cur.id, status: 'approved',
+    createdAt: ts, updatedAt: ts, createdBy: actor,
+  };
+  const next = {
+    ...cur, status: 'approved', approvedAt: ts, updatedAt: ts,
+    auditStatus: audit.status, auditCounts: audit.counts, transactionId: txId,
+    itemsTotal: audit.totals.itemsTotal, discountAmount: audit.totals.discountAmount,
+    taxAmount: audit.totals.taxAmount, computedTotal: audit.totals.total, total: recordAmount,
+  };
+  await atomic(['invoices', 'invoiceItems', 'transactions', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('invoices').put(next);
+    for (const row of itemRows(next)) tx.objectStore('invoiceItems').put(row);
+    tx.objectStore('transactions').add(transaction);
+    tx.objectStore('audit').add(auditRec('approve', 'invoice', id, { status: cur.status }, { status: 'approved', total: next.total },
+      `اعتماد فاتورة ${next.number || ''} بمبلغ ${(next.total / 100).toFixed(2)} ج.م — ${supplier ? supplier.name : ''}`));
+  });
+  return next;
+}
+
+export async function voidInvoice(id, reason) {
+  const cur = await getOne('invoices', id);
+  if (!cur) throw new AppError('INV_NOT_FOUND', 'الفاتورة غير موجودة');
+  if (cur.status === 'void') throw new AppError('INV_VOID', 'الفاتورة ملغاة بالفعل');
+  const why = String(reason || '').trim();
+  if (why.length < 3) throw new AppError('INV_VOID_REASON', 'سبب الإلغاء مطلوب (3 أحرف على الأقل)');
+  const ts = nowISO();
+  const next = { ...cur, status: 'void', voidReason: why, voidedAt: ts, updatedAt: ts };
+  await atomic(['invoices', 'invoiceItems', 'transactions', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('invoices').put(next);
+    for (const row of itemRows(next)) tx.objectStore('invoiceItems').put(row);
+    if (cur.transactionId) {
+      const getTx = tx.objectStore('transactions').get(cur.transactionId);
+      getTx.onsuccess = () => {
+        const t = getTx.result;
+        if (t && t.status !== 'void') {
+          tx.objectStore('transactions').put({ ...t, status: 'void', voidedAt: ts, voidReason: `إلغاء الفاتورة: ${why}`, updatedAt: ts });
+        }
+      };
+    }
+    tx.objectStore('audit').add(auditRec('void', 'invoice', id, { status: cur.status }, { status: 'void', voidReason: why }, `إلغاء فاتورة ${cur.number || ''}: ${why}`));
+  });
+  return next;
+}
+
+export async function listInvoices({ q = '', status = 'all', auditStatus = 'all', supplierId = null, customerId = null, limit = null } = {}) {
+  const all = await getAll('invoices');
+  const term = String(q || '').trim().toLowerCase();
+  let rows = all.filter((i) => (status === 'all' ? true : i.status === status));
+  if (auditStatus !== 'all') rows = rows.filter((i) => i.auditStatus === auditStatus);
+  if (supplierId) rows = rows.filter((i) => i.supplierId === supplierId);
+  if (customerId) rows = rows.filter((i) => i.customerId === customerId);
+  if (term) rows = rows.filter((i) => `${i.number} ${i.notes || ''}`.toLowerCase().includes(term));
+  rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return limit ? rows.slice(0, limit) : rows;
+}
+
+export async function getInvoice(id) {
+  return getOne('invoices', id);
+}
+
+export async function invoiceStats() {
+  const rows = await getAll('invoices');
+  const live = rows.filter((i) => i.status !== 'void');
+  return {
+    total: live.length,
+    approved: live.filter((i) => i.status === 'approved').length,
+    drafts: live.filter((i) => i.status === 'draft').length,
+    red: live.filter((i) => i.auditStatus === 'red').length,
+    yellow: live.filter((i) => i.auditStatus === 'yellow').length,
+    green: live.filter((i) => i.auditStatus === 'green').length,
+    voided: rows.length - live.length,
+    approvedValue: live.filter((i) => i.status === 'approved').reduce((a, i) => a + (i.total || 0), 0),
+  };
 }
