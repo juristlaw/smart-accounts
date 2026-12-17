@@ -146,6 +146,9 @@ export const SUPPLIER_TYPES = ['بضاعة', 'قماش', 'إكسسوار', 'تغ
 
 const CODE_RE = /^[A-Za-z0-9\u0600-\u06FF][A-Za-z0-9\u0600-\u06FF _-]{0,19}$/;
 
+const _nf = new Intl.NumberFormat('en-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtMoney = (piastres) => _nf.format(Number(piastres || 0) / 100);
+
 function auditRec(action, entity, entityId, before, after, note) {
   return { id: uid(), ts: nowISO(), action, entity, entityId, before: before || null, after: after || null, note: note || '' };
 }
@@ -366,7 +369,7 @@ export async function addTransaction(input) {
   await atomic(['transactions', 'audit'], 'readwrite', (tx) => {
     tx.objectStore('transactions').add(rec);
     tx.objectStore('audit').add(auditRec('create', 'transaction', rec.id, null, rec,
-      `${TX_TYPES[type].label} بمبلغ ${(amount / 100).toFixed(2)} ج.م — ${supplier.name}`));
+      `${TX_TYPES[type].label} بمبلغ ${fmtMoney(amount)} ج.م — ${supplier.name}`));
   });
   return rec;
 }

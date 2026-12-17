@@ -1,7 +1,7 @@
 // js/views/suppliers.js — قائمة الموردين وملف المورد
 import * as db from '../db.js';
 import { icon, esc, toast, openSheet, confirmSheet, setFieldError } from '../ui.js';
-import { money, count, parseAmount, todayISO, fmtDate, fmtDateTime, amountText } from '../format.js';
+import { money, moneyHTML, count, parseAmount, todayISO, fmtDate, fmtDateTime, amountText } from '../format.js';
 import { go, refresh } from '../nav.js';
 
 const TX_LABEL = { purchase: 'شراء', payment: 'دفعة', adjustment: 'تسوية' };
@@ -112,7 +112,7 @@ export async function renderSuppliers() {
               </div>
             </div>
             <div class="row__value" style="color:${s.debt > 0 ? 'var(--danger)' : s.debt < 0 ? 'var(--brand)' : 'var(--muted)'}">
-              ${money(Math.abs(s.debt))}<small>${s.debt > 0 ? 'مديونية' : s.debt < 0 ? 'رصيد لنا' : 'مسدَّد'}</small>
+              ${moneyHTML(Math.abs(s.debt))}<small>${s.debt > 0 ? 'مديونية' : s.debt < 0 ? 'رصيد لنا' : 'مسدَّد'}</small>
             </div>
           </button>`).join('')}
       </div>`
@@ -130,7 +130,7 @@ export async function renderSuppliers() {
     </div>
     ${rows.length ? `<div class="stats" style="margin-bottom:12px">
       <div class="stat"><div class="stat__label">${icon('truck')} الموردون</div><div class="stat__value">${count(rows.length)}</div></div>
-      <div class="stat stat--danger"><div class="stat__label">${icon('wallet')} إجمالي المديونيات</div><div class="stat__value">${money(totalDebt)}</div></div>
+      <div class="stat stat--danger"><div class="stat__label">${icon('wallet')} إجمالي المديونيات</div><div class="stat__value">${moneyHTML(totalDebt)}</div></div>
     </div>` : ''}
     ${listHtml}
   `;
@@ -184,7 +184,7 @@ export async function renderSupplier(id) {
           <div class="tx__title">الرصيد الافتتاحي</div>
           <div class="tx__meta">بداية التعامل مع المورد</div>
         </div>
-        <div class="tx__amount">${money(stats.opening)}</div>
+        <div class="tx__amount">${moneyHTML(stats.opening)}</div>
       </div>
       ${txs.map((t) => `
         <div class="tx tx--${t.type} ${t.status === 'void' ? 'tx--void' : ''}">
@@ -194,7 +194,7 @@ export async function renderSupplier(id) {
             <div class="tx__meta">${esc(fmtDate(t.date))}${t.method ? ' · ' + esc(t.method) : ''}${t.notes ? ' · ' + esc(t.notes) : ''}${t.status === 'void' && t.voidReason ? ' · سبب الإلغاء: ' + esc(t.voidReason) : ''}</div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
-            <div class="tx__amount">${t.type === 'payment' ? '−' : '+'}${money(t.amount)}</div>
+            <div class="tx__amount">${moneyHTML(t.amount, { sign: t.type === 'payment' ? '−' : '+' })}</div>
             ${t.status === 'void' ? '' : `<button class="btn btn--sm btn--ghost" data-void="${t.id}" style="min-height:32px;font-size:11px;padding:0 10px">إلغاء</button>`}
           </div>
         </div>`).join('')}
@@ -217,12 +217,12 @@ export async function renderSupplier(id) {
       </div>
       <div class="hero__debt ${debtClass}">
         <span>${debtLabel}</span>
-        <strong>${money(Math.abs(stats.debt))}</strong>
+        <strong>${moneyHTML(Math.abs(stats.debt))}</strong>
       </div>
       <div class="hero__grid">
-        <div class="mini"><span>إجمالي المشتريات</span><strong>${money(stats.purchases)}</strong></div>
-        <div class="mini"><span>إجمالي المدفوعات</span><strong>${money(stats.payments)}</strong></div>
-        <div class="mini"><span>الرصيد الافتتاحي</span><strong>${money(stats.opening)}</strong></div>
+        <div class="mini"><span>إجمالي المشتريات</span><strong>${moneyHTML(stats.purchases)}</strong></div>
+        <div class="mini"><span>إجمالي المدفوعات</span><strong>${moneyHTML(stats.payments)}</strong></div>
+        <div class="mini"><span>الرصيد الافتتاحي</span><strong>${moneyHTML(stats.opening)}</strong></div>
         <div class="mini"><span>عدد الحركات</span><strong>${count(stats.txCount)}</strong></div>
       </div>
       ${s.notes ? `<p style="margin-top:12px;font-size:13px;color:var(--ink-2)">${esc(s.notes)}</p>` : ''}

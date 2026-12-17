@@ -1,7 +1,7 @@
 // js/views/home.js — لوحة التحكم
 import * as db from '../db.js';
 import { icon, esc } from '../ui.js';
-import { money, count, fmtDate, relTime } from '../format.js';
+import { money, moneyHTML, count, fmtDate, relTime } from '../format.js';
 import { go } from '../nav.js';
 
 export async function renderHome() {
@@ -21,7 +21,7 @@ export async function renderHome() {
                 <div class="row__title">${esc(a.supplier.name)}</div>
                 <div class="row__meta"><span class="chip chip--muted">${esc(a.supplier.code)}</span>${a.lastDate ? `<span>آخر حركة ${esc(fmtDate(a.lastDate))}</span>` : '<span>لا توجد حركات</span>'}</div>
               </div>
-              <div class="row__value" style="color:var(--danger)">${money(a.debt)}</div>
+              <div class="row__value" style="color:var(--danger)">${moneyHTML(a.debt)}</div>
             </button>`).join('')}
         </div>
       </div>`
@@ -38,7 +38,7 @@ export async function renderHome() {
                 <div class="row__title">${r.type === 'payment' ? 'دفعة' : r.type === 'purchase' ? 'شراء' : 'تسوية'} — ${esc(r.supplierName)}</div>
                 <div class="row__meta"><span>${esc(fmtDate(r.date))}</span>${r.notes ? `<span>${esc(r.notes.slice(0, 40))}</span>` : ''}</div>
               </div>
-              <div class="row__value" style="color:${r.type === 'payment' ? 'var(--ok)' : 'var(--danger)'}">${r.type === 'payment' ? '−' : '+'}${money(r.amount)}</div>
+              <div class="row__value" style="color:${r.type === 'payment' ? 'var(--ok)' : 'var(--danger)'}">${moneyHTML(r.amount, { sign: r.type === 'payment' ? '−' : '+' })}</div>
             </button>`).join('')}
         </div>
       </div>`
@@ -53,9 +53,9 @@ export async function renderHome() {
               <div class="avatar">${esc(String(i + 1))}</div>
               <div class="row__main">
                 <div class="row__title">${esc(s.supplier.name)}</div>
-                <div class="row__meta"><span>مشتريات ${money(s.purchases)}</span><span>مدفوعات ${money(s.payments)}</span></div>
+                <div class="row__meta"><span>مشتريات ${moneyHTML(s.purchases)}</span><span>مدفوعات ${moneyHTML(s.payments)}</span></div>
               </div>
-              <div class="row__value">${money(s.debt)}<small>المديونية</small></div>
+              <div class="row__value">${moneyHTML(s.debt)}<small>المديونية</small></div>
             </button>`).join('')}
         </div>
       </div>`
@@ -76,18 +76,18 @@ export async function renderHome() {
     <div class="stats">
       <div class="stat stat--brand">
         <div class="stat__label">${icon('money')} إجمالي المشتريات</div>
-        <div class="stat__value">${money(t.purchases)}</div>
+        <div class="stat__value">${moneyHTML(t.purchases)}</div>
         <div class="stat__meta">${count(c.transactions)} حركة مسجلة</div>
       </div>
       <div class="stat stat--danger">
         <div class="stat__label">${icon('wallet')} إجمالي المديونيات</div>
-        <div class="stat__value">${money(t.debt)}</div>
+        <div class="stat__value">${moneyHTML(t.debt)}</div>
         <div class="stat__meta">${count(c.debtors)} مورد عليه مديونية</div>
       </div>
       <div class="stat stat--ok">
         <div class="stat__label">${icon('check')} إجمالي المدفوعات</div>
-        <div class="stat__value">${money(t.payments)}</div>
-        <div class="stat__meta">${t.credit > 0 ? `أرصدة لنا عند الموردين ${money(t.credit)}` : 'مسدَّد للموردين'}</div>
+        <div class="stat__value">${moneyHTML(t.payments)}</div>
+        <div class="stat__meta">${t.credit > 0 ? `أرصدة لنا عند الموردين ${moneyHTML(t.credit)}` : 'مسدَّد للموردين'}</div>
       </div>
       <div class="stat">
         <div class="stat__label">${icon('truck')} عدد الموردين</div>

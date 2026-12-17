@@ -1,7 +1,7 @@
 // js/views/customers.js — قائمة العملاء وملف العميل
 import * as db from '../db.js';
 import { icon, esc, toast, openSheet, confirmSheet, setFieldError } from '../ui.js';
-import { money, count, fmtDate } from '../format.js';
+import { money, moneyHTML, count, fmtDate } from '../format.js';
 import { go, refresh } from '../nav.js';
 
 export async function openCustomerForm({ customer = null } = {}) {
@@ -77,7 +77,7 @@ export async function renderCustomers() {
                 <span>${c.invoiceCount ? `${count(c.invoiceCount)} فاتورة · ${count(c.supplierCount)} مورد` : 'لا فواتير بعد'}</span>
               </div>
             </div>
-            <div class="row__value">${money(c.purchases)}<small>إجمالي المشتريات</small></div>
+            <div class="row__value">${moneyHTML(c.purchases)}<small>إجمالي المشتريات</small></div>
           </button>`).join('')}
       </div>`
     : `<div class="card"><div class="empty">
@@ -94,7 +94,7 @@ export async function renderCustomers() {
     </div>
     ${rows.length ? `<div class="stats" style="margin-bottom:12px">
       <div class="stat"><div class="stat__label">${icon('users')} العملاء</div><div class="stat__value">${count(rows.length)}</div></div>
-      <div class="stat stat--brand"><div class="stat__label">${icon('money')} مشتريات العملاء</div><div class="stat__value">${money(totalPurchases)}</div><div class="stat__meta">من كل الموردين</div></div>
+      <div class="stat stat--brand"><div class="stat__label">${icon('money')} مشتريات العملاء</div><div class="stat__value">${moneyHTML(totalPurchases)}</div><div class="stat__meta">من كل الموردين</div></div>
     </div>` : ''}
     ${listHtml}
     <div class="alert alert--info" style="margin-top:14px">${icon('file')}<div>إجمالي مشتريات العميل يُحسب تلقائيًا من الفواتير المرتبطة بيه. شاشة تسجيل الفواتير هي المرحلة القادمة، فالأرقام هنا هتفضل صفر لحد ما تبدأ تسجّل فواتير.</div></div>
@@ -148,7 +148,7 @@ export async function renderCustomer(id) {
         <span class="chip ${c.status === 'active' ? 'chip--ok' : 'chip--muted'}">${c.status === 'active' ? 'نشط' : 'مؤرشف'}</span>
       </div>
       <div class="hero__grid">
-        <div class="mini"><span>إجمالي المشتريات</span><strong>${money(c.purchases)}</strong></div>
+        <div class="mini"><span>إجمالي المشتريات</span><strong>${moneyHTML(c.purchases)}</strong></div>
         <div class="mini"><span>عدد الفواتير</span><strong>${count(c.invoiceCount)}</strong></div>
         <div class="mini"><span>موردون مختلفون</span><strong>${count(c.supplierCount)}</strong></div>
         <div class="mini"><span>آخر تعامل</span><strong>${c.lastDate ? esc(fmtDate(c.lastDate)) : '—'}</strong></div>

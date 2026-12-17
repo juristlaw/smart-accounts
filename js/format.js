@@ -12,6 +12,16 @@ export function money(piastres, opts = {}) {
   return opts.bare ? s : `${s} ${CURRENCY}`;
 }
 
+/**
+ * مبلغ جاهز للعرض داخل HTML: الرقم داخل span باتجاه LTR والعملة منفصلة،
+ * حتى تظهر الإشارة والأرقام والعملة في ترتيبها الصحيح داخل واجهة عربية RTL.
+ */
+export function moneyHTML(piastres, opts = {}) {
+  const value = Number(piastres || 0);
+  const sign = opts.sign != null ? opts.sign : (value < 0 ? '−' : '');
+  return `<span class="money"><span class="amt" dir="ltr">${sign}${amountText(Math.abs(value))}</span><span class="cur">${CURRENCY}</span></span>`;
+}
+
 /** مبلغ بالقروش -> "1,234.50" بدون عملة */
 export function amountText(piastres) {
   return nf2.format(Number(piastres || 0) / 100);

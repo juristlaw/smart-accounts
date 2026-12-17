@@ -38,10 +38,10 @@ export async function renderAudit() {
     <div class="toolbar">
       <div class="seg" id="audit-seg">
         <button data-f="all" class="${filter === 'all' ? 'is-active' : ''}">الكل</button>
-        <button data-f="supplier" class="${filter === 'supplier' ? 'is-active' : ''}">الموردون</button>
-        <button data-f="transaction" class="${filter === 'transaction' ? 'is-active' : ''}">العمليات المالية</button>
-        <button data-f="customer" class="${filter === 'customer' ? 'is-active' : ''}">العملاء</button>
-        <button data-f="database" class="${filter === 'database' ? 'is-active' : ''}">النسخ</button>
+        <button data-f="supplier" class="${filter === 'supplier' ? 'is-active' : ''}">موردون</button>
+        <button data-f="transaction" class="${filter === 'transaction' ? 'is-active' : ''}">عمليات</button>
+        <button data-f="customer" class="${filter === 'customer' ? 'is-active' : ''}">عملاء</button>
+        <button data-f="database" class="${filter === 'database' ? 'is-active' : ''}">نسخ</button>
       </div>
     </div>
     <div class="alert alert--info">${icon('shield')}<div>كل إضافة أو تعديل أو إلغاء بيتسجل هنا بتاريخه. مفيش عملية مالية بتُمسح نهائيًا — الإلغاء بيحفظ العملية وسببها.</div></div>
