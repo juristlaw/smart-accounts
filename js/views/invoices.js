@@ -27,14 +27,14 @@ export async function renderInvoices() {
           <button class="row" data-goto="/invoice/${i.id}" data-search="${esc(`${i.number} ${supName.get(i.supplierId) || ''}`.toLowerCase())}">
             <div class="avatar ${i.auditStatus === 'red' ? 'avatar--amber' : ''}">${icon('file')}</div>
             <div class="row__main">
-              <div class="row__title">فاتورة ${esc(i.number || 'بدون رقم')} — ${esc(supName.get(i.supplierId) || 'مورد محذوف')}</div>
+              <div class="row__title">${esc(supName.get(i.supplierId) || 'مورد محذوف')}</div>
               <div class="row__meta">
+                <span>فاتورة ${esc(i.number || 'بدون رقم')}</span>
                 <span>${esc(fmtDate(i.date))}</span>
-                <span class="chip ${STATUS_CHIP[i.auditStatus] || 'chip--muted'}">${esc(STATUS_LABEL[i.auditStatus] || '—')}</span>
-                <span class="chip chip--muted">${esc(INVOICE_STATUS[i.status] || i.status)}</span>
+                ${i.status !== 'approved' ? `<span class="chip chip--muted">${esc(INVOICE_STATUS[i.status] || i.status)}</span>` : ''}
               </div>
             </div>
-            <div class="row__value">${moneyHTML(i.total)}<small>${count((i.items || []).length)} صنف</small></div>
+            <div class="row__value">${moneyHTML(i.total)}<small style="color:${i.auditStatus === 'green' ? 'var(--ok)' : i.auditStatus === 'yellow' ? 'var(--warn)' : 'var(--danger)'}">${esc(STATUS_LABEL[i.auditStatus] || '—')}</small></div>
           </button>`).join('')}
       </div>`
     : `<div class="card"><div class="empty">

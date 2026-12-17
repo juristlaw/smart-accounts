@@ -1,5 +1,5 @@
 // sw.js — عمل أوفلاين: التطبيق كله يُخزَّن على الجهاز
-const CACHE = 'smart-accounts-v3'; // ارفع الرقم مع كل تحديث للملفات
+const CACHE = 'smart-accounts-v4'; // ارفع الرقم مع كل تحديث للملفات
 const ASSETS = [
   './',
   './index.html',
