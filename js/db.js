@@ -1083,3 +1083,147 @@ export async function statement({ supplierId, from, to }) {
     },
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* التقارير الأسبوعية (المرحلة 4)                                       */
+/* ------------------------------------------------------------------ */
+
+const isoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** حدود الأسبوع (يبدأ السبت) — offset بالسالب للأسابيع السابقة */
+export function weekRange(anchorISO, offset = 0) {
+  const d = new Date(`${anchorISO}T00:00:00`);
+  const sinceSat = (d.getDay() + 1) % 7;
+  const start = new Date(d);
+  start.setDate(d.getDate() - sinceSat + offset * 7);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  return { from: isoOf(start), to: isoOf(end) };
+}
+
+/** كل حركات المورد (فواتير معتمدة + دفعات معتمدة + قيود يدوية) كسطور مدين/دائن */
+function ledgerEntries(supplier, invoices, txs) {
+  const invs = invoices.filter((i) => i.supplierId === supplier.id && i.status === 'approved');
+  const live = txs.filter((t) => t.supplierId === supplier.id && t.status === 'approved');
+  const entries = [
+    ...invs.map((i) => ({ date: i.date, kind: 'invoice', id: i.id, ref: i.number || '', label: 'فاتورة', debit: i.total || 0, credit: 0, invoiceId: i.id })),
+    ...live.filter((t) => t.type === 'payment').map((t) => ({ date: t.date, kind: 'payment', id: t.id, ref: t.ref || '', label: 'دفعة', debit: 0, credit: t.amount })),
+    ...live.filter((t) => t.type === 'purchase' && t.source !== 'invoice').map((t) => ({ date: t.date, kind: 'purchase', id: t.id, ref: t.ref || '', label: 'شراء يدوي', debit: t.amount, credit: 0 })),
+    ...live.filter((t) => t.type === 'adjustment').map((t) => ({ date: t.date, kind: 'adjustment', id: t.id, ref: '', label: 'تسوية', debit: t.amount > 0 ? t.amount : 0, credit: t.amount < 0 ? -t.amount : 0 })),
+  ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return entries;
+}
+
+/** تقرير أسبوعي لمورد واحد */
+export async function weeklySupplierReport(supplierId, from, to) {
+  const supplier = await getOne('suppliers', supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const [invoices, txs, items] = await Promise.all([getAll('invoices'), getAll('transactions'), getAll('invoiceItems')]);
+  const entries = ledgerEntries(supplier, invoices, txs);
+
+  const opening = (supplier.openingBalance || 0) + entries.filter((e) => e.date < from).reduce((a, e) => a + e.debit - e.credit, 0);
+  const inWeek = entries.filter((e) => e.date >= from && e.date <= to);
+  const purchases = inWeek.filter((e) => e.kind === 'invoice' || e.kind === 'purchase').reduce((a, e) => a + e.debit, 0);
+  const payments = inWeek.filter((e) => e.kind === 'payment').reduce((a, e) => a + e.credit, 0);
+  const closing = opening + inWeek.reduce((a, e) => a + e.debit - e.credit, 0);
+
+  const approvedInWeek = invoices.filter((i) => i.supplierId === supplierId && i.status === 'approved' && i.date >= from && i.date <= to);
+  const draftsInWeek = invoices.filter((i) => i.supplierId === supplierId && i.status === 'draft' && i.date >= from && i.date <= to);
+  const withIssues = invoices.filter((i) => i.supplierId === supplierId && i.status !== 'void' && i.date >= from && i.date <= to && (i.auditStatus === 'red' || i.auditStatus === 'yellow'));
+
+  // مقارنة أسعار الأصناف: متوسط سعر هذا الأسبوع مقابل آخر سعر قبل الأسبوع
+  const liveIds = new Set(invoices.filter((i) => i.status === 'approved').map((i) => i.id));
+  const weekItems = items.filter((it) => it.supplierId === supplierId && liveIds.has(it.invoiceId) && it.date >= from && it.date <= to);
+  const prevItems = items.filter((it) => it.supplierId === supplierId && liveIds.has(it.invoiceId) && it.date < from)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const prevByKey = new Map();
+  for (const it of prevItems) if (!prevByKey.has(it.nameKey)) prevByKey.set(it.nameKey, it);
+
+  const agg = new Map();
+  for (const it of weekItems) {
+    const cur = agg.get(it.nameKey) || { name: it.name, qty: 0, value: 0, min: Infinity, max: -Infinity };
+    cur.qty += it.qty;
+    cur.value += it.total;
+    cur.min = Math.min(cur.min, it.unitPrice);
+    cur.max = Math.max(cur.max, it.unitPrice);
+    agg.set(it.nameKey, cur);
+  }
+  const priceChanges = [];
+  for (const [key, cur] of agg) {
+    const avg = cur.qty ? Math.round((cur.value * 1000) / cur.qty) : 0;
+    const prev = prevByKey.get(key);
+    priceChanges.push({
+      name: cur.name, qty: cur.qty, value: cur.value, avgPrice: avg,
+      minPrice: cur.min, maxPrice: cur.max,
+      prevPrice: prev ? prev.unitPrice : null, prevDate: prev ? prev.date : null,
+      changeBp: prev && prev.unitPrice ? Math.round(((avg - prev.unitPrice) / prev.unitPrice) * 10000) : null,
+    });
+  }
+  priceChanges.sort((a, b) => Math.abs(b.changeBp || 0) - Math.abs(a.changeBp || 0));
+  const topItems = priceChanges.slice().sort((a, b) => b.value - a.value).slice(0, 5);
+
+  return {
+    supplier, from, to,
+    opening, closing, delta: closing - opening,
+    purchases, payments,
+    counts: {
+      invoices: approvedInWeek.length,
+      drafts: draftsInWeek.length,
+      draftValue: draftsInWeek.reduce((a, i) => a + (i.total || 0), 0),
+      issues: withIssues.length,
+      items: weekItems.length,
+      distinctItems: agg.size,
+      movements: inWeek.length,
+    },
+    drafts: draftsInWeek.map((i) => ({ id: i.id, number: i.number, date: i.date, total: i.total, auditStatus: i.auditStatus })),
+    issues: withIssues.map((i) => ({ id: i.id, number: i.number, date: i.date, auditStatus: i.auditStatus, total: i.total })),
+    priceChanges,
+    topItems,
+    hasData: inWeek.length > 0 || draftsInWeek.length > 0,
+  };
+}
+
+/** تقرير إجمالي لكل الموردين في أسبوع */
+export async function weeklySummary(from, to) {
+  const [suppliers, invoices, txs] = await Promise.all([
+    getAll('suppliers'), getAll('invoices'), getAll('transactions'),
+  ]);
+  const active = suppliers.filter((s) => s.status === 'active');
+  const perSupplier = [];
+  for (const s of active) {
+    const entries = ledgerEntries(s, invoices, txs);
+    const opening = (s.openingBalance || 0) + entries.filter((e) => e.date < from).reduce((a, e) => a + e.debit - e.credit, 0);
+    const inWeek = entries.filter((e) => e.date >= from && e.date <= to);
+    const purchases = inWeek.filter((e) => e.kind === 'invoice' || e.kind === 'purchase').reduce((a, e) => a + e.debit, 0);
+    const payments = inWeek.filter((e) => e.kind === 'payment').reduce((a, e) => a + e.credit, 0);
+    const closing = opening + inWeek.reduce((a, e) => a + e.debit - e.credit, 0);
+    const invs = invoices.filter((i) => i.supplierId === s.id && i.date >= from && i.date <= to);
+    perSupplier.push({
+      id: s.id, name: s.name, code: s.code,
+      opening, closing, purchases, payments, delta: closing - opening,
+      invoices: invs.filter((i) => i.status === 'approved').length,
+      drafts: invs.filter((i) => i.status === 'draft').length,
+      issues: invs.filter((i) => i.status !== 'void' && (i.auditStatus === 'red' || i.auditStatus === 'yellow')).length,
+    });
+  }
+  const totals = perSupplier.reduce((a, r) => ({
+    purchases: a.purchases + r.purchases,
+    payments: a.payments + r.payments,
+    opening: a.opening + r.opening,
+    closing: a.closing + r.closing,
+    invoices: a.invoices + r.invoices,
+    drafts: a.drafts + r.drafts,
+    issues: a.issues + r.issues,
+  }), { purchases: 0, payments: 0, opening: 0, closing: 0, invoices: 0, drafts: 0, issues: 0 });
+
+  // أخطاء التدقيق في الأسبوع (كل الموردين)
+  const issueList = invoices
+    .filter((i) => i.status !== 'void' && i.date >= from && i.date <= to && (i.auditStatus === 'red' || i.auditStatus === 'yellow'))
+    .map((i) => ({ id: i.id, supplierId: i.supplierId, number: i.number, date: i.date, total: i.total, auditStatus: i.auditStatus }))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const top = perSupplier.slice().sort((a, b) => b.purchases - a.purchases).filter((r) => r.purchases > 0).slice(0, 5);
+  const risers = perSupplier.slice().sort((a, b) => b.delta - a.delta).filter((r) => r.delta > 0).slice(0, 5);
+
+  return { from, to, perSupplier, totals, issueList, top, risers, hasData: totals.purchases > 0 || totals.payments > 0 || totals.drafts > 0 };
+}

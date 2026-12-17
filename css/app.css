@@ -326,5 +326,9 @@ dialog.sheet::backdrop{background:rgba(14,27,44,.45)}
   .st-table{box-shadow:none;border-radius:0;font-size:10.5px}
   .st-table th,.st-table td{border:1px solid #888}
   .st-brand{color:#0b5a54}
+  .stats{grid-template-columns:repeat(2,1fr)!important;gap:8px}
+  .stat--wide{grid-column:auto!important}
+  .stat,.card,.rows,.st-table,.audit-hero{break-inside:avoid}
+  .section-title{break-after:avoid}
   @page{size:A4;margin:12mm}
 }

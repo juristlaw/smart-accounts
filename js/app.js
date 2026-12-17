@@ -9,6 +9,7 @@ import { renderCustomers, renderCustomer } from './views/customers.js';
 import { renderAudit } from './views/audit.js';
 import { renderInvoices, renderInvoiceForm, renderInvoiceReview, renderInvoiceDetail } from './views/invoices.js';
 import { renderPayments, renderPaymentForm, renderPaymentDetail, renderStatement } from './views/payments.js';
+import { renderReports, renderSupplierReport } from './views/reports.js';
 import { renderSettings } from './views/settings.js';
 
 const TABS = [
@@ -208,6 +209,8 @@ async function render() {
     else if (seg0 === 'payments') page = await renderPayments();
     else if (seg0 === 'payment' && parts[1] === 'new') page = await renderPaymentForm({ presetSupplier: query.get('supplier') || undefined });
     else if (seg0 === 'payment' && parts[1]) page = await renderPaymentDetail(parts[1]);
+    else if (seg0 === 'reports') page = await renderReports({ from: query.get('from') || undefined, to: query.get('to') || undefined });
+    else if (seg0 === 'report' && parts[1]) page = await renderSupplierReport({ id: parts[1], from: query.get('from') || undefined, to: query.get('to') || undefined });
     else if (seg0 === 'statement' && parts[1]) page = await renderStatement({ id: parts[1], from: query.get('from') || undefined, to: query.get('to') || undefined });
     else if (seg0 === 'suppliers' && parts[1]) page = await renderSupplier(parts[1]);
     else if (seg0 === 'suppliers') page = await renderSuppliers();
