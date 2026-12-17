@@ -113,11 +113,13 @@ export function auditInvoice(inv, ctx = {}, resolutions = []) {
       push({ code: 'ITEM_PRICE', severity: SEV.RED, itemId: it.id, message: `${label}: سعر الوحدة غير صالح`, actual: it.unitPrice });
     }
     // 2) مراجعة حاصل ضرب الكمية × سعر الوحدة
-    if (it.totalEntered && Number.isInteger(it.total) && it.total !== it.computed) {
+    const lineComputed = totals.items[i] ? totals.items[i].computed : lineTotal(it.qty, it.unitPrice);
+    const lineValid = Number.isInteger(it.qty) && it.qty > 0 && Number.isInteger(it.unitPrice) && it.unitPrice >= 0;
+    if (lineValid && it.totalEntered && Number.isInteger(it.total) && it.total !== lineComputed) {
       push({
         code: 'LINE_MATH', severity: SEV.RED, itemId: it.id,
-        message: `${label}: ${it.qty / 1000} × ${(it.unitPrice / 100).toFixed(2)} = ${(it.computed / 100).toFixed(2)}، لكن مكتوب في الفاتورة ${(it.total / 100).toFixed(2)}`,
-        expected: it.computed, actual: it.total,
+        message: `${label}: ${it.qty / 1000} × ${(it.unitPrice / 100).toFixed(2)} = ${(lineComputed / 100).toFixed(2)}، لكن مكتوب في الفاتورة ${(it.total / 100).toFixed(2)}`,
+        expected: lineComputed, actual: it.total,
       });
     }
   });

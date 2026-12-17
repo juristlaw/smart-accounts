@@ -3,6 +3,7 @@ import * as db from '../db.js';
 import * as auth from '../auth.js';
 import { icon, esc, toast, openSheet, confirmSheet, setFieldError } from '../ui.js';
 import { fmtDateTime, todayISO } from '../format.js';
+import { testGemini, errorMessage, DEFAULT_MODEL } from '../gemini.js';
 import { appState, refresh, go } from '../nav.js';
 
 export const APP_VERSION = '1.0.0 — المرحلة 1';
@@ -19,6 +20,8 @@ function download(name, text) {
 
 export async function renderSettings() {
   const settings = await db.getSettings();
+  const gemKey = await db.getSecret('gemini-key');
+  const gemLast4 = gemKey ? String(gemKey).slice(-4) : '';
   const snapshots = await db.listSnapshots();
   const authRec = await auth.getAuthRecord();
   let storageText = '—';
@@ -41,6 +44,29 @@ export async function renderSettings() {
         <input class="input" id="s-owner" value="${esc(settings.ownerName || '')}" placeholder="اختياري">
       </div>
       <button class="btn btn--primary btn--block" data-act="save-business">حفظ</button>
+    </div>
+
+    <div class="card">
+      <div class="card__head"><div class="card__title">${icon('spark')} قراءة الفواتير بالذكاء الاصطناعي</div>
+        <span class="chip ${gemKey ? 'chip--ok' : 'chip--muted'}">${gemKey ? 'المفتاح محفوظ' : 'مفيش مفتاح'}</span></div>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:12px">بتستخدم الطبقة المجانية من جوجل (Gemini). المفتاح بيتخزن على جهازك بس، وبيتبعت لجوجل مع صورة الفاتورة وقت القراءة. مش بيظهر في النسخة الاحتياطية ولا في سجل التدقيق.</p>
+      <div class="field">
+        <label class="field__label">مفتاح جوجل (Gemini API key)</label>
+        <input class="input" type="password" id="gem-key" placeholder="${gemKey ? 'محفوظ ينتهي بـ ' + esc(gemLast4) : 'AIza...'}" autocomplete="off">
+        <div class="field__hint">من aistudio.google.com ← Get API key ← Create API key. مفيش بطاقة ولا دفع.</div>
+        <div class="field__error" data-error-for="gem" hidden></div>
+      </div>
+      <div class="field">
+        <label class="field__label">الطراز</label>
+        <input class="input" id="gem-model" value="${esc(settings.geminiModel || DEFAULT_MODEL)}" autocomplete="off">
+        <div class="field__hint">الافتراضي ${esc(DEFAULT_MODEL)} — رخيص وسريع وبيقرا صور وملفات PDF.</div>
+      </div>
+      <div class="actions" style="margin:0">
+        <button class="btn btn--primary" data-act="save-key">حفظ</button>
+        <button class="btn btn--ghost" data-act="test-key">اختبار الاتصال</button>
+        ${gemKey ? '<button class="btn btn--danger" data-act="del-key">حذف المفتاح</button>' : ''}
+      </div>
+      <div id="gem-status" class="field__hint" style="margin-top:8px"></div>
     </div>
 
     <div class="card">
@@ -157,6 +183,41 @@ export async function renderSettings() {
             };
           },
         });
+      };
+
+      const gemStatus = root.querySelector('#gem-status');
+      const keyInput = root.querySelector('#gem-key');
+      const modelInput = root.querySelector('#gem-model');
+      root.querySelector('[data-act=save-key]').onclick = async () => {
+        const typed = keyInput.value.trim();
+        const model = modelInput.value.trim() || DEFAULT_MODEL;
+        try {
+          if (typed) await db.setSecret('gemini-key', typed);
+          await db.saveSettings({ geminiModel: model });
+          toast(typed ? 'تم حفظ المفتاح على الجهاز' : 'تم حفظ الطراز', 'ok');
+          refresh();
+        } catch (err) { setFieldError(root, 'gem', err.message || 'تعذّر الحفظ'); }
+      };
+      root.querySelector('[data-act=test-key]').onclick = async () => {
+        const key = keyInput.value.trim() || (await db.getSecret('gemini-key'));
+        const model = modelInput.value.trim() || DEFAULT_MODEL;
+        setFieldError(root, 'gem', '');
+        if (!key) { setFieldError(root, 'gem', 'اكتب المفتاح الأول'); return; }
+        gemStatus.textContent = 'بجرّب الاتصال بجوجل…';
+        try {
+          await testGemini({ apiKey: key, model });
+          gemStatus.innerHTML = `<span class="chip chip--ok">${icon('check')} الاتصال شغال والطراز «${esc(model)}» متاح</span>`;
+        } catch (err) {
+          gemStatus.innerHTML = `<span class="chip chip--danger">${icon('alert')} ${esc(errorMessage(err, model))}</span>`;
+        }
+      };
+      const delKey = root.querySelector('[data-act=del-key]');
+      if (delKey) delKey.onclick = async () => {
+        const ok = await confirmSheet({ title: 'حذف المفتاح', body: 'هيتحذف من الجهاز. قراءة الفواتير هتتوقف لحد ما تحط مفتاح جديد. باقي التطبيق شغال عادي.', confirmText: 'حذف', danger: true });
+        if (!ok) return;
+        await db.setSecret('gemini-key', null);
+        toast('تم حذف المفتاح', 'ok');
+        refresh();
       };
 
       const auditBtn = root.querySelector('[data-act=audit]');

@@ -163,6 +163,7 @@ const DEFAULT_SETTINGS = {
   currency: 'EGP',
   lockOnOpen: true,
   debtAlertDays: 30,
+  geminiModel: 'gemini-3.5-flash-lite',
 };
 
 export async function getSettings() {
@@ -570,7 +571,9 @@ export async function exportData() {
     // صور الإيصالات بتُصدَّر كـ base64 عشان النسخة تفضل كاملة
     data[s] = s === 'attachments'
       ? await Promise.all(rows.map(async (r) => ({ ...r, blob: undefined, data: r.blob ? await blobToBase64(r.blob) : null })))
-      : rows;
+      : s === 'meta'
+        ? rows.filter((r) => !String(r.key || '').startsWith('secret:')) // مفاتيح وأسرار لا تخرج في نسخة احتياطية
+        : rows;
   }
   return {
     app: APP_ID,
@@ -1226,4 +1229,44 @@ export async function weeklySummary(from, to) {
   const risers = perSupplier.slice().sort((a, b) => b.delta - a.delta).filter((r) => r.delta > 0).slice(0, 5);
 
   return { from, to, perSupplier, totals, issueList, top, risers, hasData: totals.purchases > 0 || totals.payments > 0 || totals.drafts > 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/* الأسرار المحلية (مفتاح جوجل) + صور الفواتير (المرحلة 5)               */
+/* ------------------------------------------------------------------ */
+
+export async function getSecret(name) {
+  const row = await getOne('meta', `secret:${name}`);
+  return row ? row.value : null;
+}
+
+export async function setSecret(name, value) {
+  const db = await openDB();
+  const tx = db.transaction('meta', 'readwrite');
+  const store = tx.objectStore('meta');
+  if (value) store.put({ key: `secret:${name}`, value, updatedAt: nowISO() });
+  else store.delete(`secret:${name}`);
+  return new Promise((res, rej) => { tx.oncomplete = () => res(Boolean(value)); tx.onerror = () => rej(tx.error); });
+}
+
+export async function attachInvoiceImage(invoiceId, { blob, mime, name }) {
+  if (!blob) return null;
+  const id = `img-${invoiceId}`;
+  const rec = {
+    id, ownerId: invoiceId, kind: 'invoice-image',
+    mime: mime || blob.type || 'image/jpeg',
+    name: name || 'invoice.jpg', size: blob.size, blob, createdAt: nowISO(),
+  };
+  const inv = await getOne('invoices', invoiceId);
+  await atomic(['attachments', 'invoices'], 'readwrite', (tx) => {
+    tx.objectStore('attachments').put(rec);
+    if (inv) tx.objectStore('invoices').put({ ...inv, imageId: id, updatedAt: nowISO() });
+  });
+  return id;
+}
+
+export async function getInvoiceImage(invoiceId) {
+  const inv = await getOne('invoices', invoiceId);
+  if (!inv || !inv.imageId) return null;
+  return getOne('attachments', inv.imageId);
 }

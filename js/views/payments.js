@@ -1,7 +1,7 @@
 // js/views/payments.js — المدفوعات بالإيصالات + كشوف الحساب
 import * as db from '../db.js';
 import { icon, esc, toast, openSheet, confirmSheet, setFieldError } from '../ui.js';
-import { moneyHTML, count, parseAmount, todayISO, fmtDate, fmtDateTime, amountText, isoDate } from '../format.js';
+import { money, moneyHTML, count, parseAmount, todayISO, fmtDate, fmtDateTime, amountText, isoDate } from '../format.js';
 import { go, refresh } from '../nav.js';
 import { buildXlsx } from '../xlsx.js';
 
@@ -45,7 +45,7 @@ export async function renderPayments() {
 
   return {
     title: 'المدفوعات',
-    sub: `${count(drafts.length)} بانتظار الاعتماد · ${moneyHTML(approvedTotal)} معتمدة`,
+    sub: `${count(drafts.length)} بانتظار الاعتماد · ${money(approvedTotal)} معتمدة`,
     actions: [{ id: 'new', icon: 'plus', label: 'دفعة جديدة' }],
     async onAction(id) { if (id === 'new') go('/payment/new'); },
     html: `

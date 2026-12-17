@@ -5,6 +5,7 @@ import { icon, esc, toast, openSheet, confirmSheet, setFieldError } from '../ui.
 import { moneyHTML, count, parseAmount, parseQty, parsePct, qtyText, pctText, todayISO, fmtDate, fmtDateTime, amountText } from '../format.js';
 import { go, refresh } from '../nav.js';
 import { openCustomerForm } from './customers.js';
+import { openCaptureSheet } from './capture.js';
 
 const STATUS_CHIP = { green: 'chip--ok', yellow: 'chip--warn', red: 'chip--danger' };
 const INVOICE_STATUS = { draft: 'مسودة', approved: 'معتمدة', void: 'ملغاة' };
@@ -41,7 +42,8 @@ export async function renderInvoices() {
         <div class="empty__icon">${icon('file')}</div>
         <h3>لا توجد فواتير بعد</h3>
         <p>سجّل فاتورة المورد بالبنود، والنظام هيراجع كل الأرقام قبل الاعتماد.</p>
-        <button class="btn btn--primary btn--block" data-act="new">${icon('plus')} فاتورة جديدة</button>
+        <button class="btn btn--primary btn--block" data-act="new" style="margin-bottom:10px">${icon('plus')} فاتورة جديدة</button>
+        <button class="btn btn--ghost btn--block" data-act="capture">${icon('camera')} قراءة فاتورة من صورة</button>
       </div></div>`;
 
   const html = `
@@ -65,13 +67,21 @@ export async function renderInvoices() {
   return {
     title: 'الفواتير',
     sub: `${count(stats.total)} فاتورة · ${count(stats.drafts)} محتاجة اعتماد`,
-    actions: [{ id: 'new', icon: 'plus', label: 'فاتورة جديدة' }],
-    async onAction(id) { if (id === 'new') go('/invoice/new'); },
+    actions: [
+      { id: 'capture', icon: 'camera', label: 'قراءة فاتورة من صورة' },
+      { id: 'new', icon: 'plus', label: 'فاتورة جديدة' },
+    ],
+    async onAction(id) {
+      if (id === 'new') go('/invoice/new');
+      if (id === 'capture') openCaptureSheet();
+    },
     html,
     mount(root) {
       root.querySelectorAll('[data-goto]').forEach((el) => el.addEventListener('click', () => go(el.getAttribute('data-goto'))));
       const addBtn = root.querySelector('[data-act=new]');
       if (addBtn) addBtn.onclick = () => go('/invoice/new');
+      const capBtn = root.querySelector('[data-act=capture]');
+      if (capBtn) capBtn.onclick = () => openCaptureSheet();
       const search = root.querySelector('#inv-search');
       if (search) search.oninput = () => {
         const t = search.value.trim().toLowerCase();
@@ -508,6 +518,7 @@ export async function renderInvoiceReview(id) {
       </div>
     </div>
 
+    ${inv.imageId ? `<div class="alert alert--warn">${icon('spark')}<div>الفاتورة دي اتقرأت من صورة بالذكاء الاصطناعي — راجع كل رقم بعينك قبل الاعتماد. محرك التدقيق بيحاسبها زي أي فاتورة.</div></div>` : ''}
     <div class="card">
       <div class="card__head"><div class="card__title">ملخص الفاتورة</div><span class="chip chip--muted">${esc(INVOICE_STATUS[inv.status] || inv.status)}</span></div>
       <dl class="dl">
@@ -624,6 +635,8 @@ export async function renderInvoiceDetail(id) {
   const customer = inv.customerId ? await db.getOne('customers', inv.customerId) : null;
   const t = audit.totals;
   const findings = audit.findings.filter((f) => f.severity !== SEV.INFO || f.resolved);
+  const image = await db.getInvoiceImage(id);
+  const imageUrl = image && image.blob ? URL.createObjectURL(image.blob) : null;
 
   const html = `
     <div class="audit-hero audit-hero--${inv.status === 'void' ? 'void' : inv.auditStatus}">
@@ -662,6 +675,8 @@ export async function renderInvoiceDetail(id) {
       </dl>
     </div>
 
+    ${imageUrl ? `<div class="card"><div class="card__head"><div class="card__title">${icon('camera')} صورة الفاتورة الأصلية</div></div>
+      <img src="${imageUrl}" alt="صورة الفاتورة" class="receipt-full"></div>` : ''}
     <div class="card">
       <div class="card__head"><div class="card__title">${icon('shield')} التدقيق</div><span class="chip ${STATUS_CHIP[inv.auditStatus]}">${esc(STATUS_LABEL[inv.auditStatus] || '')}</span></div>
       ${findings.length ? findings.map((f) => findingRow(f, id)).join('') : `<div class="empty" style="padding:16px"><p style="margin:0">مفيش ملاحظات على الفاتورة دي.</p></div>`}
