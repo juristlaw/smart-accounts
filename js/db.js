@@ -1,0 +1,647 @@
+// js/db.js — قاعدة البيانات (IndexedDB): المخطط، العمليات، التدقيق، النسخ الاحتياطي
+// كل المبالغ مخزنة كأعداد صحيحة بالقروش (1 جنيه = 100 قرش) لتفادي أخطاء الكسور العشرية.
+
+export const APP_ID = 'smart-accounts';
+export const SCHEMA_VERSION = 1;
+const DB_NAME = 'smart_accounts';
+const DB_VERSION = 1;
+
+let dbPromise = null;
+
+export class AppError extends Error {
+  constructor(code, message) { super(message || code); this.code = code; }
+}
+
+export function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      const has = (n) => db.objectStoreNames.contains(n);
+      if (!has('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      if (!has('auth')) db.createObjectStore('auth', { keyPath: 'id' });
+      if (!has('suppliers')) {
+        const s = db.createObjectStore('suppliers', { keyPath: 'id' });
+        s.createIndex('codeKey', 'codeKey', { unique: true });
+        s.createIndex('name', 'name', { unique: false });
+        s.createIndex('status', 'status', { unique: false });
+      }
+      if (!has('customers')) {
+        const s = db.createObjectStore('customers', { keyPath: 'id' });
+        s.createIndex('name', 'name', { unique: false });
+        s.createIndex('phone', 'phone', { unique: false });
+        s.createIndex('status', 'status', { unique: false });
+      }
+      if (!has('invoices')) {
+        const s = db.createObjectStore('invoices', { keyPath: 'id' });
+        s.createIndex('supplierId', 'supplierId', { unique: false });
+        s.createIndex('customerId', 'customerId', { unique: false });
+        s.createIndex('date', 'date', { unique: false });
+        s.createIndex('auditStatus', 'auditStatus', { unique: false });
+      }
+      if (!has('invoiceItems')) {
+        const s = db.createObjectStore('invoiceItems', { keyPath: 'id' });
+        s.createIndex('invoiceId', 'invoiceId', { unique: false });
+        s.createIndex('supplierId', 'supplierId', { unique: false });
+        s.createIndex('name', 'name', { unique: false });
+      }
+      if (!has('transactions')) {
+        const s = db.createObjectStore('transactions', { keyPath: 'id' });
+        s.createIndex('supplierId', 'supplierId', { unique: false });
+        s.createIndex('date', 'date', { unique: false });
+        s.createIndex('type', 'type', { unique: false });
+        s.createIndex('status', 'status', { unique: false });
+        s.createIndex('supplier_date', ['supplierId', 'date'], { unique: false });
+      }
+      if (!has('attachments')) {
+        const s = db.createObjectStore('attachments', { keyPath: 'id' });
+        s.createIndex('ownerId', 'ownerId', { unique: false });
+      }
+      if (!has('audit')) {
+        const s = db.createObjectStore('audit', { keyPath: 'id' });
+        s.createIndex('ts', 'ts', { unique: false });
+        s.createIndex('entity', 'entity', { unique: false });
+      }
+      if (!has('snapshots')) {
+        const s = db.createObjectStore('snapshots', { keyPath: 'id' });
+        s.createIndex('ts', 'ts', { unique: false });
+      }
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => { try { db.close(); } catch (_) {} };
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+function reqP(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function atomic(stores, mode, work) {
+  const db = await openDB();
+  const tx = db.transaction(stores, mode);
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new AppError('TX_ERROR', 'فشل حفظ البيانات'));
+    tx.onabort = () => reject(tx.error || new AppError('TX_ABORT', 'تم إلغاء العملية'));
+  });
+  let out;
+  try {
+    out = work(tx);
+  } catch (err) {
+    try { tx.abort(); } catch (_) {}
+    throw err;
+  }
+  await done;
+  return out;
+}
+
+export async function getAll(store) {
+  const db = await openDB();
+  return reqP(db.transaction(store, 'readonly').objectStore(store).getAll());
+}
+
+export async function getOne(store, key) {
+  const db = await openDB();
+  return reqP(db.transaction(store, 'readonly').objectStore(store).get(key));
+}
+
+export async function putOne(store, value) {
+  const db = await openDB();
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).put(value);
+  return new Promise((res, rej) => { tx.oncomplete = () => res(value); tx.onerror = () => rej(tx.error); });
+}
+
+/* ------------------------------------------------------------------ */
+/* أدوات مساعدة                                                        */
+/* ------------------------------------------------------------------ */
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+const nowISO = () => new Date().toISOString();
+
+export function normalizeCode(code) {
+  return String(code == null ? '' : code).replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) =>
+    String.fromCharCode(d.charCodeAt(0) - (d >= '\u06f0' ? 0x06f0 - 48 : 0x0660 - 48))).trim().replace(/\s+/g, ' ');
+}
+
+export function normalizePhone(phone) {
+  let s = String(phone == null ? '' : phone)
+    .replace(/[\u0660-\u0669]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 48))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06f0 + 48))
+    .replace(/[^\d+]/g, '');
+  if (s.startsWith('+')) s = '+' + s.slice(1).replace(/\+/g, '');
+  return s;
+}
+
+export const SUPPLIER_TYPES = ['بضاعة', 'قماش', 'إكسسوار', 'تغليف', 'معدات', 'خدمات', 'نقل ومواصلات', 'أخرى'];
+
+const CODE_RE = /^[A-Za-z0-9\u0600-\u06FF][A-Za-z0-9\u0600-\u06FF _-]{0,19}$/;
+
+function auditRec(action, entity, entityId, before, after, note) {
+  return { id: uid(), ts: nowISO(), action, entity, entityId, before: before || null, after: after || null, note: note || '' };
+}
+
+/* ------------------------------------------------------------------ */
+/* الإعدادات                                                          */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_SETTINGS = {
+  businessName: 'الحسابات الذكية',
+  ownerName: '',
+  currency: 'EGP',
+  lockOnOpen: true,
+  debtAlertDays: 30,
+};
+
+export async function getSettings() {
+  const row = await getOne('meta', 'settings');
+  return { ...DEFAULT_SETTINGS, ...(row ? row.value : {}) };
+}
+
+export async function saveSettings(patch) {
+  const cur = await getSettings();
+  const value = { ...cur, ...patch };
+  await putOne('meta', { key: 'settings', value });
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* الموردون                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function listSuppliers({ q = '', status = 'active' } = {}) {
+  const all = await getAll('suppliers');
+  const term = String(q || '').trim().toLowerCase();
+  return all
+    .filter((s) => (status === 'all' ? true : s.status === status))
+    .filter((s) => {
+      if (!term) return true;
+      return `${s.code} ${s.name} ${s.phone || ''} ${s.type || ''}`.toLowerCase().includes(term);
+    })
+    .sort((a, b) => a.codeKey.localeCompare(b.codeKey, 'ar'));
+}
+
+export async function nextSupplierCode() {
+  const all = await getAll('suppliers');
+  let max = 0;
+  for (const s of all) {
+    const m = String(s.code).match(/(\d+)\s*$/);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return String(max + 1).padStart(3, '0');
+}
+
+function validateSupplier(input) {
+  const code = normalizeCode(input.code);
+  if (!code) throw new AppError('SUP_CODE_REQ', 'كود المورد مطلوب');
+  if (!CODE_RE.test(code)) throw new AppError('SUP_CODE_BAD', 'الكود يقبل حروفًا وأرقامًا وشرطة فقط (حتى 20 حرفًا)');
+  const name = String(input.name || '').trim();
+  if (name.length < 2) throw new AppError('SUP_NAME_REQ', 'اسم المورد مطلوب (حرفان على الأقل)');
+  const openingBalance = Number.isInteger(input.openingBalance) ? input.openingBalance : 0;
+  return {
+    code,
+    codeKey: code.toUpperCase(),
+    name,
+    phone: normalizePhone(input.phone),
+    address: String(input.address || '').trim(),
+    type: String(input.type || '').trim() || 'بضاعة',
+    openingBalance,
+    notes: String(input.notes || '').trim(),
+  };
+}
+
+export async function createSupplier(input) {
+  const clean = validateSupplier(input);
+  const dup = (await getAll('suppliers')).find((s) => s.codeKey === clean.codeKey);
+  if (dup) throw new AppError('SUP_CODE_DUP', `الكود ${clean.code} مستخدم بالفعل للمورد «${dup.name}»`);
+  const ts = nowISO();
+  const rec = { id: uid(), ...clean, status: 'active', createdAt: ts, updatedAt: ts };
+  await atomic(['suppliers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('suppliers').add(rec);
+    tx.objectStore('audit').add(auditRec('create', 'supplier', rec.id, null, rec, `إضافة مورد: ${rec.name}`));
+  });
+  return rec;
+}
+
+export async function updateSupplier(id, input) {
+  const cur = await getOne('suppliers', id);
+  if (!cur) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const clean = validateSupplier({ ...cur, ...input });
+  const dup = (await getAll('suppliers')).find((s) => s.codeKey === clean.codeKey && s.id !== id);
+  if (dup) throw new AppError('SUP_CODE_DUP', `الكود ${clean.code} مستخدم بالفعل للمورد «${dup.name}»`);
+  const next = { ...cur, ...clean, updatedAt: nowISO() };
+  const changed = {};
+  const before = {};
+  for (const k of Object.keys(clean)) {
+    if (cur[k] !== next[k]) { before[k] = cur[k]; changed[k] = next[k]; }
+  }
+  if (!Object.keys(changed).length) return next;
+  await atomic(['suppliers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('suppliers').put(next);
+    tx.objectStore('audit').add(auditRec('update', 'supplier', id, before, changed, `تعديل بيانات المورد: ${next.name}`));
+  });
+  return next;
+}
+
+export async function archiveSupplier(id, reason = '') {
+  const cur = await getOne('suppliers', id);
+  if (!cur) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const next = { ...cur, status: 'archived', archivedAt: nowISO(), updatedAt: nowISO() };
+  await atomic(['suppliers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('suppliers').put(next);
+    tx.objectStore('audit').add(auditRec('archive', 'supplier', id, { status: cur.status }, { status: 'archived' }, reason || `أرشفة المورد: ${cur.name}`));
+  });
+  return next;
+}
+
+export async function restoreSupplier(id) {
+  const cur = await getOne('suppliers', id);
+  if (!cur) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const next = { ...cur, status: 'active', updatedAt: nowISO() };
+  await atomic(['suppliers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('suppliers').put(next);
+    tx.objectStore('audit').add(auditRec('restore', 'supplier', id, { status: cur.status }, { status: 'active' }, `إرجاع المورد: ${cur.name}`));
+  });
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* العملاء                                                             */
+/* ------------------------------------------------------------------ */
+
+export async function listCustomers({ q = '', status = 'active' } = {}) {
+  const all = await getAll('customers');
+  const term = String(q || '').trim().toLowerCase();
+  return all
+    .filter((c) => (status === 'all' ? true : c.status === status))
+    .filter((c) => (!term ? true : `${c.name} ${c.phone || ''}`.toLowerCase().includes(term)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+function validateCustomer(input) {
+  const name = String(input.name || '').trim();
+  if (name.length < 2) throw new AppError('CUS_NAME_REQ', 'اسم العميل مطلوب (حرفان على الأقل)');
+  return {
+    name,
+    phone: normalizePhone(input.phone),
+    address: String(input.address || '').trim(),
+    notes: String(input.notes || '').trim(),
+  };
+}
+
+export async function createCustomer(input) {
+  const clean = validateCustomer(input);
+  const ts = nowISO();
+  const rec = { id: uid(), ...clean, status: 'active', createdAt: ts, updatedAt: ts };
+  await atomic(['customers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('customers').add(rec);
+    tx.objectStore('audit').add(auditRec('create', 'customer', rec.id, null, rec, `إضافة عميل: ${rec.name}`));
+  });
+  return rec;
+}
+
+export async function updateCustomer(id, input) {
+  const cur = await getOne('customers', id);
+  if (!cur) throw new AppError('CUS_NOT_FOUND', 'العميل غير موجود');
+  const clean = validateCustomer({ ...cur, ...input });
+  const next = { ...cur, ...clean, updatedAt: nowISO() };
+  const changed = {}; const before = {};
+  for (const k of Object.keys(clean)) if (cur[k] !== next[k]) { before[k] = cur[k]; changed[k] = next[k]; }
+  if (!Object.keys(changed).length) return next;
+  await atomic(['customers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('customers').put(next);
+    tx.objectStore('audit').add(auditRec('update', 'customer', id, before, changed, `تعديل بيانات العميل: ${next.name}`));
+  });
+  return next;
+}
+
+export async function archiveCustomer(id, reason = '') {
+  const cur = await getOne('customers', id);
+  if (!cur) throw new AppError('CUS_NOT_FOUND', 'العميل غير موجود');
+  const next = { ...cur, status: 'archived', updatedAt: nowISO() };
+  await atomic(['customers', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('customers').put(next);
+    tx.objectStore('audit').add(auditRec('archive', 'customer', id, { status: cur.status }, { status: 'archived' }, reason || `أرشفة العميل: ${cur.name}`));
+  });
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* المعاملات (قيد شراء / دفعة) — تُستكمل بشاشات الفواتير والمدفوعات     */
+/* ------------------------------------------------------------------ */
+
+export const TX_TYPES = {
+  purchase: { label: 'شراء', sign: +1 },
+  payment: { label: 'دفعة', sign: -1 },
+  adjustment: { label: 'تسوية', sign: +1 },
+};
+
+export async function addTransaction(input) {
+  const supplier = await getOne('suppliers', input.supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const type = input.type;
+  if (!TX_TYPES[type]) throw new AppError('TX_TYPE_BAD', 'نوع العملية غير معروف');
+  const amount = input.amount;
+  if (!Number.isInteger(amount) || amount <= 0) throw new AppError('TX_AMOUNT_BAD', 'المبلغ يجب أن يكون رقمًا أكبر من صفر');
+  const date = String(input.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('TX_DATE_BAD', 'التاريخ غير صالح');
+  const ts = nowISO();
+  const rec = {
+    id: uid(), supplierId: input.supplierId, type, amount, date,
+    method: String(input.method || '').trim(),
+    ref: String(input.ref || '').trim(),
+    notes: String(input.notes || '').trim(),
+    source: 'manual', invoiceId: null,
+    status: 'approved', createdAt: ts, updatedAt: ts, createdBy: input.createdBy || 'المستخدم',
+  };
+  await atomic(['transactions', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('transactions').add(rec);
+    tx.objectStore('audit').add(auditRec('create', 'transaction', rec.id, null, rec,
+      `${TX_TYPES[type].label} بمبلغ ${(amount / 100).toFixed(2)} ج.م — ${supplier.name}`));
+  });
+  return rec;
+}
+
+export async function voidTransaction(id, reason) {
+  const cur = await getOne('transactions', id);
+  if (!cur) throw new AppError('TX_NOT_FOUND', 'العملية غير موجودة');
+  if (cur.status === 'void') throw new AppError('TX_ALREADY_VOID', 'العملية ملغاة بالفعل');
+  const why = String(reason || '').trim();
+  if (why.length < 3) throw new AppError('TX_VOID_REASON', 'سبب الإلغاء مطلوب (3 أحرف على الأقل)');
+  const next = { ...cur, status: 'void', voidedAt: nowISO(), voidReason: why, updatedAt: nowISO() };
+  await atomic(['transactions', 'audit'], 'readwrite', (tx) => {
+    tx.objectStore('transactions').put(next);
+    tx.objectStore('audit').add(auditRec('void', 'transaction', id, { status: cur.status }, { status: 'void', voidReason: why }, `إلغاء عملية: ${why}`));
+  });
+  return next;
+}
+
+export async function listTransactions({ supplierId = null, limit = null } = {}) {
+  const db = await openDB();
+  const store = db.transaction('transactions', 'readonly').objectStore('transactions');
+  let rows;
+  if (supplierId) {
+    rows = await reqP(store.index('supplierId').getAll(supplierId));
+  } else {
+    rows = await reqP(store.getAll());
+  }
+  rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return limit ? rows.slice(0, limit) : rows;
+}
+
+/** أرصدة مورد واحد: مشتريات، مدفوعات، المديونية الحالية */
+export async function supplierStats(supplierId) {
+  const supplier = await getOne('suppliers', supplierId);
+  if (!supplier) throw new AppError('SUP_NOT_FOUND', 'المورد غير موجود');
+  const txs = await listTransactions({ supplierId });
+  const live = txs.filter((t) => t.status !== 'void');
+  const purchases = live.filter((t) => t.type === 'purchase').reduce((a, t) => a + t.amount, 0);
+  const payments = live.filter((t) => t.type === 'payment').reduce((a, t) => a + t.amount, 0);
+  const adjustments = live.filter((t) => t.type === 'adjustment').reduce((a, t) => a + t.amount, 0);
+  const opening = supplier.openingBalance || 0;
+  const debt = opening + purchases - payments + adjustments;
+  return {
+    supplier, opening, purchases, payments, adjustments, debt,
+    txCount: live.length, voidCount: txs.length - live.length,
+    lastDate: live.length ? live[0].date : null,
+  };
+}
+
+/** كل الموردين مع أرصدتهم (مستخدم في اللوحة والقوائم) */
+export async function suppliersWithStats({ q = '', status = 'active' } = {}) {
+  const [suppliers, txs] = await Promise.all([listSuppliers({ q, status }), listTransactions()]);
+  const bySupplier = new Map();
+  for (const t of txs) {
+    if (t.status === 'void') continue;
+    let agg = bySupplier.get(t.supplierId);
+    if (!agg) { agg = { purchases: 0, payments: 0, adjustments: 0, count: 0, lastDate: null }; bySupplier.set(t.supplierId, agg); }
+    if (t.type === 'purchase') agg.purchases += t.amount;
+    else if (t.type === 'payment') agg.payments += t.amount;
+    else if (t.type === 'adjustment') agg.adjustments += t.amount;
+    agg.count += 1;
+    if (!agg.lastDate || t.date > agg.lastDate) agg.lastDate = t.date;
+  }
+  return suppliers.map((s) => {
+    const agg = bySupplier.get(s.id) || { purchases: 0, payments: 0, adjustments: 0, count: 0, lastDate: null };
+    const opening = s.openingBalance || 0;
+    const debt = opening + agg.purchases - agg.payments + agg.adjustments;
+    return { ...s, ...agg, opening, debt };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* العملاء: إجمالي المشتريات من كل الموردين (يُحسب من الفواتير)         */
+/* ------------------------------------------------------------------ */
+
+export async function customerTotals() {
+  const [customers, invoices] = await Promise.all([listCustomers({ status: 'all' }), getAll('invoices')]);
+  const byCustomer = new Map();
+  for (const inv of invoices) {
+    if (!inv.customerId) continue;
+    if (inv.status === 'void') continue;
+    let agg = byCustomer.get(inv.customerId);
+    if (!agg) { agg = { total: 0, count: 0, suppliers: new Set(), lastDate: null }; byCustomer.set(inv.customerId, agg); }
+    agg.total += inv.total || 0;
+    agg.count += 1;
+    if (inv.supplierId) agg.suppliers.add(inv.supplierId);
+    if (!agg.lastDate || inv.date > agg.lastDate) agg.lastDate = inv.date;
+  }
+  return customers.map((c) => {
+    const agg = byCustomer.get(c.id) || { total: 0, count: 0, suppliers: new Set(), lastDate: null };
+    return { ...c, purchases: agg.total, invoiceCount: agg.count, supplierCount: agg.suppliers.size, lastDate: agg.lastDate };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* لوحة التحكم                                                         */
+/* ------------------------------------------------------------------ */
+
+export async function dashboard() {
+  const [suppliers, txs, invoices, customers] = await Promise.all([
+    getAll('suppliers'), getAll('transactions'), getAll('invoices'), getAll('customers'),
+  ]);
+  const activeSuppliers = suppliers.filter((s) => s.status === 'active');
+  const live = txs.filter((t) => t.status !== 'void');
+  const purchases = live.filter((t) => t.type === 'purchase').reduce((a, t) => a + t.amount, 0);
+  const payments = live.filter((t) => t.type === 'payment').reduce((a, t) => a + t.amount, 0);
+  const adjustments = live.filter((t) => t.type === 'adjustment').reduce((a, t) => a + t.amount, 0);
+  const openingTotal = activeSuppliers.reduce((a, s) => a + (s.openingBalance || 0), 0);
+
+  const nameById = new Map(suppliers.map((s) => [s.id, s]));
+  const perSupplier = new Map();
+  for (const t of live) {
+    let agg = perSupplier.get(t.supplierId);
+    if (!agg) { agg = { purchases: 0, payments: 0, adjustments: 0, count: 0, lastDate: null }; perSupplier.set(t.supplierId, agg); }
+    if (t.type === 'purchase') agg.purchases += t.amount;
+    else if (t.type === 'payment') agg.payments += t.amount;
+    else agg.adjustments += t.amount;
+    agg.count += 1;
+    if (!agg.lastDate || t.date > agg.lastDate) agg.lastDate = t.date;
+  }
+
+  let debtTotal = 0;
+  let creditTotal = 0;
+  let debtors = 0;
+  const debtList = [];
+  for (const s of activeSuppliers) {
+    const agg = perSupplier.get(s.id) || { purchases: 0, payments: 0, adjustments: 0, count: 0, lastDate: null };
+    const debt = (s.openingBalance || 0) + agg.purchases - agg.payments + agg.adjustments;
+    if (debt > 0) { debtTotal += debt; debtors += 1; }
+    else if (debt < 0) creditTotal += -debt;
+    debtList.push({ supplier: s, debt, purchases: agg.purchases, payments: agg.payments, lastDate: agg.lastDate });
+  }
+  debtList.sort((a, b) => b.debt - a.debt);
+
+  const recent = live
+    .slice()
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, 8)
+    .map((t) => ({ ...t, supplierName: (nameById.get(t.supplierId) || {}).name || 'مورد محذوف' }));
+
+  const topSuppliers = debtList
+    .slice()
+    .sort((a, b) => (b.purchases + b.payments) - (a.purchases + a.payments))
+    .filter((x) => x.purchases + x.payments > 0)
+    .slice(0, 5);
+
+  const alerts = debtList.filter((d) => d.debt > 0).slice(0, 5);
+
+  return {
+    totals: {
+      purchases, payments, adjustments,
+      debt: debtTotal, credit: creditTotal,
+      openingTotal,
+      netDebt: openingTotal + purchases - payments + adjustments,
+    },
+    counts: {
+      suppliers: activeSuppliers.length,
+      archivedSuppliers: suppliers.length - activeSuppliers.length,
+      customers: customers.filter((c) => c.status === 'active').length,
+      invoices: invoices.filter((i) => i.status !== 'void').length,
+      needsReview: invoices.filter((i) => i.auditStatus === 'yellow' || i.auditStatus === 'red').length,
+      debtors,
+      transactions: live.length,
+    },
+    recent, topSuppliers, alerts, debtList,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* سجل التدقيق                                                         */
+/* ------------------------------------------------------------------ */
+
+export async function auditLog({ limit = 100, entity = null } = {}) {
+  const rows = await getAll('audit');
+  const filtered = entity ? rows.filter((r) => r.entity === entity) : rows;
+  filtered.sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+  return filtered.slice(0, limit);
+}
+
+export async function auditCount() {
+  const db = await openDB();
+  return reqP(db.transaction('audit', 'readonly').objectStore('audit').count());
+}
+
+/* ------------------------------------------------------------------ */
+/* النسخ الاحتياطي والاستيراد                                          */
+/* ------------------------------------------------------------------ */
+
+const BACKUP_STORES = ['meta', 'suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit'];
+
+export async function exportData() {
+  const data = {};
+  for (const s of BACKUP_STORES) data[s] = await getAll(s);
+  return {
+    app: APP_ID,
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: nowISO(),
+    counts: {
+      suppliers: data.suppliers.length,
+      customers: data.customers.length,
+      transactions: data.transactions.length,
+      invoices: data.invoices.length,
+      audit: data.audit.length,
+    },
+    data,
+  };
+}
+
+export function validateBackup(obj) {
+  if (!obj || typeof obj !== 'object') return 'الملف ليس نسخة احتياطية صالحة';
+  if (obj.app !== APP_ID) return 'الملف لا ينتمي لهذا التطبيق';
+  if (!obj.data || !Array.isArray(obj.data.suppliers) || !Array.isArray(obj.data.transactions)) return 'النسخة ناقصة البيانات الأساسية';
+  if (Number(obj.schemaVersion) > SCHEMA_VERSION) return 'النسخة أحدث من إصدار التطبيق الحالي';
+  return null;
+}
+
+/** استبدال كامل بعد أخذ نسخة أمان تلقائية */
+export async function importData(obj, { keepAuth = true } = {}) {
+  const problem = validateBackup(obj);
+  if (problem) throw new AppError('IMPORT_INVALID', problem);
+  await maybeSnapshot({ force: true, reason: 'قبل الاستيراد' });
+  const stores = ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit', 'meta'];
+  await atomic(stores, 'readwrite', (tx) => {
+    for (const s of stores) {
+      if (keepAuth || s !== 'meta') tx.objectStore(s).clear();
+    }
+    for (const s of ['suppliers', 'customers', 'invoices', 'invoiceItems', 'transactions', 'audit']) {
+      const rows = obj.data[s] || [];
+      for (const r of rows) tx.objectStore(s).put(r);
+    }
+    tx.objectStore('audit').add(auditRec('import', 'database', 'all', null,
+      { suppliers: (obj.data.suppliers || []).length, transactions: (obj.data.transactions || []).length },
+      `استيراد نسخة احتياطية بتاريخ ${obj.exportedAt || 'غير معروف'}`));
+  });
+  return true;
+}
+
+/** نسخة أمان داخلية تلقائية (تُحفظ داخل الجهاز) */
+export async function maybeSnapshot({ force = false, reason = '' } = {}) {
+  const meta = await getOne('meta', 'lastSnapshot');
+  const today = nowISO().slice(0, 10);
+  if (!force && meta && meta.value && meta.value.day === today) return null;
+  const data = await exportData();
+  const rec = { id: uid(), ts: nowISO(), day: today, reason: reason || 'تلقائي', payload: data };
+  await putOne('snapshots', rec);
+  await putOne('meta', { key: 'lastSnapshot', value: { day: today, ts: rec.ts } });
+  // نحتفظ بآخر 3 نسخ داخلية فقط
+  const all = (await getAll('snapshots')).sort((a, b) => (b.ts || '').localeCompare(a.ts || ''));
+  const extra = all.slice(3);
+  if (extra.length) {
+    const db = await openDB();
+    const tx = db.transaction('snapshots', 'readwrite');
+    for (const e of extra) tx.objectStore('snapshots').delete(e.id);
+    await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  }
+  return rec;
+}
+
+export async function listSnapshots() {
+  const all = await getAll('snapshots');
+  return all.sort((a, b) => (b.ts || '').localeCompare(a.ts || '')).map((s) => ({
+    id: s.id, ts: s.ts, reason: s.reason,
+    counts: s.payload && s.payload.counts ? s.payload.counts : null,
+  }));
+}
+
+export async function readSnapshot(id) {
+  return getOne('snapshots', id);
+}
+
+/** يستخدمه الاختبار الآلي فقط */
+export async function clearAllData() {
+  const db = await openDB();
+  const stores = Array.from(db.objectStoreNames);
+  const tx = db.transaction(stores, 'readwrite');
+  for (const s of stores) tx.objectStore(s).clear();
+  await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
